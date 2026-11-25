@@ -1,0 +1,395 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Users & Businesses ----------
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships    Membership[]
+  driveConnection DriveConnection?
+  mcpApiKeys     McpApiKey[]
+  uploadedReceipts Receipt[] @relation("ReceiptUploadedBy")
+  createdExpenses  Expense[] @relation("ExpenseCreatedBy")
+  importBatches  ImportBatch[] @relation("ImportBatchTriggeredBy")
+  backupSnapshots BackupSnapshot[] @relation("BackupTriggeredBy")
+  restoreJobs    RestoreJob[]
+}
+
+enum MembershipRole {
+  OWNER
+  MEMBER
+}
+
+model Membership {
+  id         String         @id @default(uuid())
+  userId     String
+  businessId String
+  role       MembershipRole @default(MEMBER)
+  createdAt  DateTime       @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+}
+
+enum BusinessStatus {
+  ACTIVE
+  RESTORING
+  ARCHIVED
+}
+
+enum BackupFrequency {
+  DAILY
+  WEEKLY
+}
+
+model Business {
+  id              String          @id @default(uuid())
+  name            String
+  status          BusinessStatus  @default(ACTIVE)
+  defaultCurrency String          @default("USD")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Scheduled backup settings
+  backupScheduleEnabled   Boolean          @default(false)
+  backupScheduleFrequency BackupFrequency  @default(WEEKLY)
+  backupScheduleHourUtc   Int              @default(9)
+  backupNextRunAt         DateTime?
+  backupLastRunAt         DateTime?
+
+  // Set when this business was created by a restore, and the restore job that produced it
+  restoredFromRestoreJobId String?
+
+  memberships          Membership[]
+  categories           Category[]
+  expenses             Expense[]
+  receipts              Receipt[]
+  driveFolderMappings   DriveFolderMapping[]
+  importBatches         ImportBatch[]
+  backupSnapshots       BackupSnapshot[]
+  merchantCategoryRules MerchantCategoryRule[]
+}
+
+// ---------- Categories ----------
+
+model Category {
+  id               String   @id @default(uuid())
+  businessId       String
+  key              String
+  name             String
+  isSystem         Boolean  @default(false)
+  cpaAttentionFlag Boolean  @default(false)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  expenses Expense[]
+  merchantRules MerchantCategoryRule[]
+
+  @@unique([businessId, key])
+  @@index([businessId])
+}
+
+model MerchantCategoryRule {
+  id                 String   @id @default(uuid())
+  businessId         String
+  merchantNormalized String
+  categoryId         String
+  confirmedCount      Int      @default(1)
+  lastUsedAt         DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, merchantNormalized])
+  @@index([businessId])
+}
+
+// ---------- Expenses ----------
+
+enum ExpenseStatus {
+  POSTED
+  PENDING_REVIEW
+}
+
+enum ReviewReason {
+  MISSING_MERCHANT
+  MISSING_DATE
+  MISSING_AMOUNT
+  MISSING_CURRENCY
+  NON_USD_CURRENCY
+  BUSINESS_NAME_CONFLICT
+  LIKELY_DUPLICATE
+  LOW_CONFIDENCE_EXTRACTION
+  MANUAL_ENTRY_INCOMPLETE
+}
+
+model Expense {
+  id              String        @id @default(uuid())
+  businessId      String
+  merchant        String?
+  transactionDate DateTime?     @db.Date
+  amount          Decimal?      @db.Decimal(14, 2)
+  currency        String        @default("USD")
+  categoryId      String?
+  notes           String?
+  status          ExpenseStatus @default(POSTED)
+  reviewReason    ReviewReason?
+  createdByUserId String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  business  Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category  Category?  @relation(fields: [categoryId], references: [id])
+  createdBy User?      @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
+  receipts  Receipt[]
+  importItems ImportItem[]
+
+  @@index([businessId, transactionDate])
+  @@index([businessId, status])
+  @@index([businessId, categoryId])
+}
+
+// ---------- Receipts & Object Storage ----------
+
+enum ReceiptSource {
+  DIRECT_UPLOAD
+  DRIVE_IMPORT
+}
+
+model Receipt {
+  id               String        @id @default(uuid())
+  businessId       String
+  storageKey       String
+  originalFilename String
+  mimeType         String
+  fileSizeBytes    Int
+  contentHash      String
+  source           ReceiptSource
+  driveFileId      String?
+  uploadedByUserId String?
+  expenseId        String?
+
+  extractedMerchant String?
+  extractedDate     DateTime? @db.Date
+  extractedAmount   Decimal?  @db.Decimal(14, 2)
+  extractedCurrency String?
+  extractedBilledTo String?
+  extractedText     String?
+  extractionEngine  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  uploadedBy User?    @relation("ReceiptUploadedBy", fields: [uploadedByUserId], references: [id])
+  expense    Expense? @relation(fields: [expenseId], references: [id])
+  importItems ImportItem[]
+
+  @@index([businessId, contentHash])
+  @@index([businessId, driveFileId])
+}
+
+// ---------- Import pipeline (uploads + Drive) ----------
+
+enum ImportItemStatus {
+  PENDING
+  ADDED
+  SKIPPED_DUPLICATE
+  NEEDS_REVIEW
+  FAILED
+}
+
+model ImportBatch {
+  id              String        @id @default(uuid())
+  businessId      String
+  source          ReceiptSource
+  triggeredByUserId String?
+  status          String        @default("RUNNING") // RUNNING | COMPLETED | FAILED
+  startedAt       DateTime      @default(now())
+  finishedAt      DateTime?
+  errorMessage    String?
+
+  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  triggeredBy User?         @relation("ImportBatchTriggeredBy", fields: [triggeredByUserId], references: [id])
+  items       ImportItem[]
+
+  @@index([businessId, startedAt])
+}
+
+model ImportItem {
+  id              String           @id @default(uuid())
+  importBatchId   String
+  businessId      String
+  source          ReceiptSource
+  driveFileId     String?
+  driveFileName   String?
+  originalFilename String?
+  contentHash     String?
+  receiptId       String?
+  expenseId       String?
+  status          ImportItemStatus @default(PENDING)
+  reviewReason    ReviewReason?
+  failureReason   String?
+  retryCount      Int              @default(0)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  importBatch ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
+  receipt     Receipt?    @relation(fields: [receiptId], references: [id])
+  expense     Expense?    @relation(fields: [expenseId], references: [id])
+
+  @@unique([businessId, driveFileId])
+  @@index([importBatchId])
+  @@index([businessId, status])
+}
+
+// ---------- Google Drive ----------
+
+model DriveConnection {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  googleAccountEmail String
+  accessToken       String
+  refreshToken      String
+  tokenExpiry       DateTime
+  scope             String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum DriveFolderKind {
+  INBOX
+  BACKUP
+}
+
+model DriveFolderMapping {
+  id                String          @id @default(uuid())
+  businessId        String
+  kind              DriveFolderKind
+  driveFolderId     String
+  driveFolderName   String
+  driveConnectionUserId String
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, kind])
+}
+
+// ---------- Backups ----------
+
+enum BackupStatus {
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum BackupTrigger {
+  MANUAL
+  SCHEDULED
+}
+
+model BackupSnapshot {
+  id                 String        @id @default(uuid())
+  businessId         String
+  status             BackupStatus  @default(IN_PROGRESS)
+  trigger            BackupTrigger @default(MANUAL)
+  formatVersion      Int           @default(1)
+  driveFolderId      String?
+  driveFolderName    String?
+  manifestDriveFileId String?
+  manifestChecksum   String?
+  errorMessage       String?
+  createdByUserId    String?
+  startedAt          DateTime      @default(now())
+  completedAt        DateTime?
+
+  business   Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdBy  User?            @relation("BackupTriggeredBy", fields: [createdByUserId], references: [id])
+  files      BackupFile[]
+
+  @@index([businessId, startedAt])
+}
+
+enum BackupFileKind {
+  CSV_LEDGER
+  JSON_EXPORT
+  RECEIPT
+  MANIFEST
+}
+
+model BackupFile {
+  id          String         @id @default(uuid())
+  snapshotId  String
+  kind        BackupFileKind
+  filename    String
+  driveFileId String
+  checksum    String
+  byteSize    Int
+  receiptId   String?
+
+  snapshot BackupSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  @@index([snapshotId])
+}
+
+// ---------- Restore ----------
+
+enum RestoreStatus {
+  PENDING
+  VALIDATING
+  RESTORING
+  COMPLETED
+  FAILED
+}
+
+model RestoreJob {
+  id               String        @id @default(uuid())
+  status           RestoreStatus @default(PENDING)
+  sourceDescription String?
+  targetBusinessId String?
+  createdByUserId  String
+  manifestJson     String?
+  errorMessage     String?
+  createdAt        DateTime      @default(now())
+  completedAt      DateTime?
+
+  createdBy User @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@index([createdByUserId])
+}
+
+// ---------- MCP ----------
+
+model McpApiKey {
+  id         String    @id @default(uuid())
+  userId     String
+  name       String
+  keyHash    String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}

@@ -1,0 +1,336 @@
+# Multi-Business Expense Tracker
+
+A day-to-day expense tracking app for people who run more than one business. One place to
+upload receipts, keep every business's expenses and totals separate, back everything up to
+Google Drive, and generate a CPA-ready PDF at tax time.
+
+## Stack
+
+The repository was empty, so per the brief this uses:
+
+- **Next.js 16** (App Router) + **TypeScript**
+- **PostgreSQL** via **Prisma 6** (money stored as `Decimal(14,2)`, never floats)
+- **NextAuth** (credentials provider, JWT sessions) for app sign-in
+- **Private object storage** behind a pluggable adapter: a local-filesystem adapter for
+  dev/test (with its own signed-URL mechanism) and an S3-compatible adapter for production
+- **Google Drive** (`googleapis`, OAuth) for the optional receipt inbox and for backups
+- **OCR/text extraction** fully offline: `pdf-parse` for embedded PDF text (and to rasterize
+  scanned PDF pages), `tesseract.js` with npm-bundled English trained data for images and
+  scanned-PDF fallback — no API key or network call needed for this to work
+- **pdfkit** for the CPA tax report PDF
+- **@modelcontextprotocol/sdk** for the MCP connector
+- **Vitest** against a real local Postgres database for tests
+
+## Project layout
+
+```
+prisma/schema.prisma        Data model + migrations
+src/lib/                    Cross-cutting: auth, authz, crypto, money, storage adapters, Drive client
+src/server/                 Business logic services (one file per concern), reused by web routes AND MCP
+src/app/api/                Next.js route handlers (thin wrappers around src/server services)
+src/app/...                 Pages (server components) + small client components for forms
+tests/                      Vitest integration tests against a real Postgres test DB
+```
+
+Every business-scoped operation — web route, page, or MCP tool — goes through the same
+chokepoint: `requireMembership(userId, businessId, opts)` in `src/lib/authz.ts`. Nothing reads
+or writes business data without it.
+
+## 1. Local setup
+
+### Prerequisites
+
+- Node.js 20+
+- A PostgreSQL 14+ server
+
+### Install and configure
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Edit `.env`:
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres connection string |
+| `NEXTAUTH_SECRET` | Random 32+ byte secret for session JWTs |
+| `APP_ENCRYPTION_KEY` | 64 hex chars (32 bytes) — AES-256-GCM key used to encrypt Drive OAuth tokens at rest. Generate with `openssl rand -hex 32` |
+| `STORAGE_DRIVER` | `local` (dev/test) or `s3` (production) |
+| `LOCAL_STORAGE_DIR` / `LOCAL_STORAGE_SIGNING_SECRET` | Only for `local` driver |
+| `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_ENDPOINT` | Only for `s3` driver |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GOOGLE_REDIRECT_URI` | Google OAuth (optional — see §3) |
+| `BACKUP_CRON_SECRET` | Shared secret for the scheduled-backup trigger endpoint |
+
+### Database
+
+```bash
+npm run db:migrate        # creates/updates your dev database from prisma/migrations
+```
+
+### Run it
+
+```bash
+npm run dev
+```
+
+Visit `http://localhost:3000`, register an account (this also creates your first business),
+and start adding expenses.
+
+## 2. Object storage
+
+Receipts are stored as objects, never in the database. `src/lib/storage/types.ts` defines the
+adapter contract (`putObject`, `getObject`, `deleteObject`, `getSignedDownloadUrl`). Every
+place that hands out a receipt download first calls `requireMembership(...)`, *then* asks the
+storage adapter for a short-lived signed URL (300s) — see
+`src/app/api/businesses/[businessId]/receipts/[receiptId]/download/route.ts`.
+
+- **`local`** (default, for dev/test): files live under `LOCAL_STORAGE_DIR`. Signed URLs are
+  HMAC-signed tokens verified by `/api/files/download`, the same contract a cloud presigned URL
+  would have — the token alone grants time-limited access, independent of any session.
+- **`s3`**: set `STORAGE_DRIVER=s3` and the S3 vars above. Uses real S3 presigned URLs. Works
+  with S3-compatible providers (MinIO, R2, Backblaze B2, etc.) via `S3_ENDPOINT`.
+
+## 3. Google Drive setup
+
+Drive serves two independent purposes per business: an **optional inbox** (read existing
+receipt files you already saved there) and a **backup destination** (write-only recovery
+copies). Both use one OAuth connection per user and the narrowest scope that supports folder
+picking: **`https://www.googleapis.com/auth/drive.file`**.
+
+Why this scope specifically:
+
+- It does **not** grant blanket read access to a user's entire Drive.
+- Once a user points the app at a folder (by pasting its folder ID, taken from the folder's
+  Drive URL), the app can read that folder's contents and everything under it, and can create
+  files/folders of its own — both inbox reading and backup writing need exactly this and
+  nothing more.
+- It is Google's recommended scope for "app reads/writes specific user-selected
+  files/folders," and is far narrower than `drive.readonly` or `drive`.
+
+### Enable it
+
+1. In Google Cloud Console, create an OAuth 2.0 Client ID (type: Web application).
+2. Add an authorized redirect URI matching `GOOGLE_REDIRECT_URI` in your `.env`
+   (e.g. `http://localhost:3000/api/drive/oauth/callback`).
+3. Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env`.
+4. In the app, go to **Drive & Backups** → **Connect Google Drive**.
+5. Open the target folder in Drive, copy its ID from the URL
+   (`drive.google.com/drive/folders/<THIS_PART>`), and paste it as the inbox and/or backup
+   folder for the active business.
+
+The app refuses to let a business's inbox and backup folders be the same folder, or nested
+inside one another (checked by walking both folders' ancestor chains — see
+`src/server/driveFolderService.ts`), so a backup write can never be picked up as an import
+source.
+
+### Without live Google credentials
+
+Every Drive-dependent code path (`src/lib/drive/types.ts` → `DriveClient` interface) is
+exercised in tests through `FakeDriveClient` (`src/lib/drive/fakeDriveClient.ts`), an in-memory
+stand-in with the same folder/file/ancestor semantics as real Drive. The import, backup, and
+restore logic itself needs no live credentials to verify — only the OAuth connect flow and the
+actual Google API calls do (see the live-credential checklist in §8).
+
+## 4. Receipt processing pipeline
+
+One pipeline (`src/server/receiptPipeline.ts`) handles both direct uploads and Drive imports
+identically:
+
+1. Hash the file (SHA-256). If a receipt with that exact hash already exists in the business
+   (from either ingestion method), skip as a duplicate — no new expense.
+2. Store the file, extract text (`src/server/textExtraction.ts`): embedded PDF text when
+   present, otherwise OCR (image, or a scanned PDF rendered to pages and OCR'd).
+3. Parse merchant/date/amount/currency/billed-to with narrow regex heuristics
+   (`src/server/receiptParsing.ts`) that only ever return a value when they're confident —
+   never a guess.
+4. Decide: merchant/date/amount/currency all present, currency is USD, billed-to doesn't
+   conflict with the business, and it's not a likely duplicate (same merchant/date/amount as an
+   existing posted expense, but different file bytes) → **posted**. Otherwise → **pending
+   review**, with a specific reason attached.
+5. Drive file IDs are unique per business at the database level
+   (`ImportItem.businessId + driveFileId`), so re-running an import on the same folder can never
+   create a second expense for the same file.
+
+All receipt text and filenames are treated as untrusted: they only ever flow through the
+regexes above into typed fields, never into a shell command, SQL string, or raw HTML.
+
+## 5. Backups and restore
+
+**Back up now**, from the Drive & Backups settings page, or automatically on the schedule you
+set there (daily/weekly, a chosen UTC hour). Each run creates a dated folder
+(`backup-<ISO timestamp>`) inside the business's backup folder containing:
+
+- `ledger.csv` — open it in Excel/Sheets directly
+- `export.json` — versioned, machine-readable: categories, expenses (posted *and* pending
+  review), receipt metadata, merchant→category rules, and Drive-file-id/content-hash dedup
+  state. No credentials or tokens are ever included.
+- `receipts/<id>__<original filename>` — a copy of every original receipt file
+- `manifest.json` — written **last**, only after every other file has been uploaded and its
+  checksum verified by re-downloading it. A snapshot folder without a manifest is never
+  considered valid or restorable.
+
+If a backup fails partway through, that run is marked failed; the previous successful
+snapshot's folder and database row are completely untouched (each snapshot is independent).
+
+### Restoring
+
+Go to **Restore**, download a dated snapshot folder from Drive as a ZIP, and upload it. The app
+validates every file against the manifest's checksums, shows a preview (business name, counts),
+and only restores after you confirm. Restoring always creates a **new** business workspace —
+it never overwrites anything — and that workspace only becomes visible/active after every row
+has been written inside one database transaction, so a failed or interrupted restore can never
+leave a half-restored business sitting in your workspace list. Restoring is safe to retry: it
+re-reads the same uploaded snapshot and creates a fresh business id each time.
+
+This also means restore works from nothing but the downloaded ZIP — it needs no working
+database row for the original business and no live Drive connection, which is what makes it a
+real "lost my hosting account" recovery path, not just an in-app undo.
+
+### Scheduled backups
+
+`POST /api/cron/backups` with header `Authorization: Bearer <BACKUP_CRON_SECRET>` runs every
+business whose schedule is due. Next.js has no built-in scheduler, so point any external one at
+this endpoint, e.g.:
+
+```bash
+# crontab, every hour
+0 * * * * curl -s -X POST https://your-app/api/cron/backups -H "Authorization: Bearer $BACKUP_CRON_SECRET"
+```
+
+(or a Vercel Cron Job, a GitHub Actions scheduled workflow, etc.) `npm run cron:backups` triggers
+it against a local dev server.
+
+### The database provider's own backups (a separate recovery layer)
+
+Drive snapshots protect your data if you lose the app or its hosting account. Your database
+provider's built-in backup feature protects you from database-level incidents (corruption, a
+bad migration, accidental deletion) independently of the app entirely. Enable and verify it:
+
+- **Managed Postgres (RDS, Supabase, Neon, Render, etc.)**: enable automated daily snapshots
+  and point-in-time recovery (PITR) in the provider's dashboard — usually on by default on paid
+  tiers. Verify by restoring a snapshot to a new instance and running
+  `SELECT count(*) FROM "Expense";` against it.
+- **Self-hosted Postgres**: schedule `pg_dump` (logical) or `pg_basebackup` + WAL archiving
+  (physical, for PITR). Verify a dump with:
+  ```bash
+  pg_dump -Fc "$DATABASE_URL" > backup.dump
+  pg_restore --list backup.dump   # confirms the dump is structurally valid
+  createdb expense_tracker_verify
+  pg_restore -d expense_tracker_verify backup.dump
+  ```
+  Do this on a schedule (cron) and test-restore it periodically — a backup you've never restored
+  is unverified.
+
+## 6. Categories, dashboard, tax reports
+
+19 Schedule-C-informed categories are seeded on every new business (Advertising, Vehicle
+Expenses, Contract Labor, Insurance, Legal & Professional Services, Office Expenses, Rent,
+Repairs & Maintenance, Supplies, Taxes & Licenses, Travel, Meals, Utilities, Wages, Software &
+Subscriptions, Payment Processing Fees, Inventory & Cost of Goods Sold, Equipment & Fixed
+Assets, Uncategorized). Meals, Vehicle Expenses, Inventory & COGS, and Equipment & Fixed Assets
+are flagged `cpaAttentionFlag: true` and called out in the dashboard and PDF — the app reports
+recorded amounts only; deduction eligibility and adjustments are left to your CPA. Businesses
+can add their own categories from **Categories** in the nav.
+
+**Tax Reports** → pick a business and year → preview on-screen → **Download PDF**. The PDF
+includes the business name, reporting period, grand total, category totals, the full itemized
+ledger with receipt counts, and a separate "needs review" section — with repeating column
+headers and page numbers on every page (`src/server/pdf/taxReportPdf.ts`).
+
+## 7. MCP connector
+
+`src/app/api/mcp/route.ts` exposes a stateless Streamable HTTP MCP endpoint at `/api/mcp`,
+authenticated by a bearer API key (mint one at **MCP Keys** in the nav — the plaintext is shown
+once). Every tool call re-runs the exact same `requireMembership` check the web app uses, so an
+MCP client can never see or act on a business its key's user doesn't belong to.
+
+Tools exposed:
+
+- `list_businesses` — every business the caller belongs to
+- `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
+  must match that business's already-configured inbox folder (verified, never trusted blindly)
+- `get_import_status` — counts and per-item detail for an import batch
+- `list_review_items` — expenses pending review and why
+- `get_totals` — posted totals / monthly / category breakdown for a date range
+
+### Connecting a client
+
+Point an MCP-capable client (Claude, ChatGPT, etc.) at `https://your-app/api/mcp` with header
+`Authorization: Bearer <your mcp key>`. Drive and OCR credentials stay server-side — the MCP
+client never sees or needs them.
+
+## 8. Testing
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint         # eslint
+npm run build        # next build (production build)
+npm test             # vitest run, against a real local Postgres test database
+```
+
+`npm test` needs a running Postgres reachable at the `DATABASE_URL` in `.env.test`, migrated
+with `DATABASE_URL=... npx prisma migrate deploy`. All 26 tests run against **fixtures**, with
+no live Google Drive or OCR credentials:
+
+- OCR/text-extraction fixtures render a real PDF (via `pdfkit`) and, for "photo" tests,
+  rasterize it to a real PNG (via `pdf-parse`'s page renderer) — so OCR genuinely runs, fully
+  offline, in CI.
+- Drive is exercised through `FakeDriveClient`, an in-memory implementation of the same
+  `DriveClient` interface the real Google-backed client implements.
+
+### What's verified (fixtures only, no live credentials)
+
+- Two businesses stay fully separate: expense lists, dashboards, backups, PDFs
+  (`tests/tenantIsolation.test.ts`, `tests/reporting.test.ts`)
+- A user who belongs to only one business gets `403` hitting the other business's data via the
+  web API (`tests/apiRoutes.test.ts`) *and* via MCP tool calls
+  (`tests/tenantIsolation.test.ts`)
+- Importing the same Drive file twice, and uploading that same file through the app, all
+  collapse to one expense (`tests/receiptPipeline.test.ts`, `tests/driveImport.test.ts`)
+- A blurry/unreadable receipt, a billed-to business-name conflict, and a non-USD receipt all
+  route to review instead of guessing (`tests/receiptPipeline.test.ts`)
+- A hard processing failure is retryable, and only failed items can be retried
+  (`tests/receiptPipeline.test.ts`)
+- Backing up two businesses, then restoring both from their downloaded snapshots into fresh
+  workspaces, preserves amounts, categories, notes, pending items, and receipt links
+  (`tests/backupRestore.test.ts`)
+- A partial backup failure leaves the previous successful snapshot fully intact and
+  independently restorable (`tests/backupRestore.test.ts`)
+- An expired/missing stashed restore upload fails cleanly with no half-restored business ever
+  becoming visible (`tests/backupRestore.test.ts`)
+- Dashboard and tax-report totals reconcile to the ledger, including a refund (negative amount)
+  (`tests/reporting.test.ts`)
+- A multi-page tax report PDF has repeating column headers and page numbers
+  (`tests/reporting.test.ts`)
+- Inbox/backup folder overlap (same folder, nested folder, ancestor folder) is rejected
+  (`tests/driveImport.test.ts`)
+
+### Live checks that still need real credentials
+
+These were verified by code review and by the fixture tests above exercising the exact same
+code paths through `FakeDriveClient`/`DriveClient`, but **not** against the real Google API,
+since this environment has no Google OAuth client configured:
+
+1. The actual OAuth consent screen round trip (`GET /api/drive/oauth/start` →
+   Google → `GET /api/drive/oauth/callback`) — needs a real `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`.
+2. Listing/downloading real files from a real Drive folder, and uploading/verifying real backup
+   files to a real Drive folder — needs a connected Google account.
+3. End-to-end restore from a ZIP actually downloaded from Drive's web UI (the fixture test zips
+   a `FakeDriveClient` folder with the identical structure Drive produces, but hasn't gone
+   through Drive's own "download as ZIP" feature).
+
+Everything else — all permission/authorization logic, the extraction/parsing pipeline, dedup,
+backup/restore mechanics, PDF generation, and MCP — runs the same code against real data either
+way and is covered by `npm test`.
+
+## Known limitations / follow-ups
+
+- OCR accuracy on handwriting or very low-quality photos is limited to what Tesseract can do;
+  `extractTextFromFile` (`src/server/textExtraction.ts`) is the single place to add a cloud
+  vision provider as a second pass if needed later.
+- A restore that fails after receipt files have been written to object storage (but before the
+  database transaction commits) can leave orphaned files under a business id that was never
+  created. They're harmless (nothing references them) but a periodic storage sweep comparing
+  object-storage prefixes against existing business ids would reclaim them.
