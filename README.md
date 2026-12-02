@@ -78,6 +78,28 @@ npm run dev
 Visit `http://localhost:3000`, register an account (this also creates your first business),
 and start adding expenses.
 
+### Deploying (Vercel or similar)
+
+`npm run build` runs `prisma migrate deploy` before `next build`, so every deploy keeps the
+database schema in sync automatically — you don't need a separate manual migration step in
+production, including the first deploy against a brand-new empty database. This also sidesteps
+providers (like Vercel's native Postgres/Neon integration) that mark `DATABASE_URL` **Sensitive**
+and refuse to show its value in the dashboard: the build process still gets it, you just never
+need to copy it out yourself.
+
+Set these as environment variables on the host, scoped to the Production environment:
+
+- `DATABASE_URL` — real value, not blank (an env var that exists but has an empty value is **not**
+  the same as unset — some of the checks below specifically fail on that, not on missing)
+- `NEXTAUTH_SECRET`, `APP_ENCRYPTION_KEY` — generate with `openssl rand -hex 32`
+- `NEXTAUTH_URL` — your actual deployed URL, e.g. `https://your-app.vercel.app` (must include
+  `https://`; an empty value here crashes the build with `TypeError: Invalid URL`, since NextAuth
+  only falls back to a default when the variable is completely unset, not when it's blank)
+- `STORAGE_DRIVER` — `local` does not persist on serverless hosts (no writable disk across
+  requests); use `s3` unless you're relying entirely on Drive-reference-mode receipts (§2)
+- Everything else from `.env.example` as needed (`DRIVE_RECEIPT_MODE`, Google OAuth vars,
+  `BACKUP_CRON_SECRET`)
+
 ## 2. Object storage
 
 Receipts are stored as objects, never in the database. `src/lib/storage/types.ts` defines the
