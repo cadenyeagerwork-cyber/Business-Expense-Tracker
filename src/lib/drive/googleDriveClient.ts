@@ -5,7 +5,15 @@ import { prisma } from "@/lib/prisma";
 import { encryptSecret, decryptSecret } from "@/lib/crypto";
 import type { DriveClient, DriveFileMeta } from "@/lib/drive/types";
 
-export const DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"];
+// drive.file is the actual Drive access this app needs — see README §3 for
+// why it's the narrowest workable scope. userinfo.email is a separate,
+// equally minimal, non-sensitive scope (Google doesn't require
+// verification review for it) added only so we can label the connection
+// with which Google account it is — we never read anything else about it.
+export const DRIVE_SCOPES = [
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/userinfo.email",
+];
 
 export function getOAuthClient() {
   const clientId = process.env.GOOGLE_CLIENT_ID;
@@ -37,21 +45,31 @@ export async function handleOAuthCallback(userId: string, code: string): Promise
   }
 
   client.setCredentials(tokens);
-  const oauth2 = google.oauth2({ version: "v2", auth: client });
-  const userInfo = await oauth2.userinfo.get();
+
+  // The email label is cosmetic (shown in the Drive settings panel) and
+  // depends on a separate scope the consent screen could let the user
+  // deselect — never let a failure here block the actual Drive connection.
+  let email = "unknown";
+  try {
+    const oauth2 = google.oauth2({ version: "v2", auth: client });
+    const userInfo = await oauth2.userinfo.get();
+    email = userInfo.data.email ?? "unknown";
+  } catch {
+    // fall through with "unknown" — Drive access itself still works
+  }
 
   await prisma.driveConnection.upsert({
     where: { userId },
     create: {
       userId,
-      googleAccountEmail: userInfo.data.email ?? "unknown",
+      googleAccountEmail: email,
       accessToken: encryptSecret(tokens.access_token),
       refreshToken: encryptSecret(tokens.refresh_token),
       tokenExpiry: new Date(tokens.expiry_date ?? Date.now() + 3600_000),
       scope: tokens.scope ?? DRIVE_SCOPES.join(" "),
     },
     update: {
-      googleAccountEmail: userInfo.data.email ?? "unknown",
+      googleAccountEmail: email,
       accessToken: encryptSecret(tokens.access_token),
       refreshToken: encryptSecret(tokens.refresh_token),
       tokenExpiry: new Date(tokens.expiry_date ?? Date.now() + 3600_000),
