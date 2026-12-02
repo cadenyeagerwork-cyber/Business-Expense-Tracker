@@ -51,6 +51,20 @@ export async function getFolderMappings(businessId: string) {
   return prisma.driveFolderMapping.findMany({ where: { businessId } });
 }
 
+/** Resolves a Drive connection usable for one-off file operations on a
+ * business (e.g. verifying/fetching an MCP-pasted receipt link) — prefers
+ * the inbox connection, falls back to the backup connection. */
+export async function getAnyDriveConnectionUserId(businessId: string): Promise<string> {
+  const mappings = await prisma.driveFolderMapping.findMany({ where: { businessId } });
+  const inbox = mappings.find((m) => m.kind === "INBOX");
+  const backup = mappings.find((m) => m.kind === "BACKUP");
+  const userId = inbox?.driveConnectionUserId ?? backup?.driveConnectionUserId;
+  if (!userId) {
+    throw new HttpError(400, "This business has no connected Google Drive account (set up an inbox or backup folder first)");
+  }
+  return userId;
+}
+
 /** Creates a fresh "<business name> Backups" folder under the user's Drive
  * root (or a given parent) and maps it as the business's backup
  * destination. Convenience used by the backup setup UI. */

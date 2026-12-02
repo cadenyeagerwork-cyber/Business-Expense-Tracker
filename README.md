@@ -91,6 +91,40 @@ storage adapter for a short-lived signed URL (300s) — see
   would have — the token alone grants time-limited access, independent of any session.
 - **`s3`**: set `STORAGE_DRIVER=s3` and the S3 vars above. Uses real S3 presigned URLs. Works
   with S3-compatible providers (MinIO, R2, Backblaze B2, etc.) via `S3_ENDPOINT`.
+- **Serverless hosts (Vercel, etc.)**: `local` does **not** work in production there — those
+  functions have no persistent writable disk across requests, so a receipt saved by one
+  invocation is gone by the next. Use `s3` (any S3-compatible bucket; Cloudflare R2's free tier
+  comfortably covers a small deployment) for any direct photo/desktop upload to actually persist.
+  Drive-sourced receipts can skip object storage entirely — see `DRIVE_RECEIPT_MODE` below.
+
+### Drive-only receipts (skip object storage entirely)
+
+If every receipt comes in through the Drive inbox (or is attached via the MCP `create_expense`/
+`attach_receipt_to_expense` tools — see §7) rather than direct photo/desktop upload, you don't
+need S3/R2 at all. `DRIVE_RECEIPT_MODE=reference` (the **default**) keeps no copy of a
+Drive-sourced file in object storage: the file's content is still fetched once to run OCR and to
+compute a dedup hash, but nothing is persisted — "view receipt" opens the file in Drive directly
+instead of serving a signed URL.
+
+Trade-offs to know about before relying on this for more than solo use:
+
+- **Access control shifts to Drive's own sharing**, not this app's membership check. A teammate
+  who's a member of the business in the app but not shared on the Drive file/folder will hit an
+  Access Denied in Drive when they click "view receipt" — the app can't do anything about that.
+- **No fallback copy.** If the Drive connection is disconnected or the file gets moved/deleted in
+  Drive, that receipt's link breaks permanently; there's no owned copy to fall back to.
+- **Direct uploads (phone/desktop) still need object storage regardless** — there's no Drive file
+  to reference for those, so with no `STORAGE_DRIVER` configured, direct uploads simply have
+  nowhere to persist to.
+- **Backups and restores are unaffected.** A backup always re-downloads the real bytes from Drive
+  at backup time and writes real files into the snapshot, and a restore always writes real files
+  into whatever object storage the *restoring* deployment has configured — reference mode only
+  affects the live, day-to-day storage decision, never the backup/restore contents.
+
+To go back to the original behavior at any time — no code changes, no data migration — set
+`DRIVE_RECEIPT_MODE=copy` and configure `STORAGE_DRIVER=s3`. Every *new* Drive-sourced receipt
+then gets its own stored copy again; existing reference-only receipts keep working exactly as
+they do now (as Drive links).
 
 ## 3. Google Drive setup
 
@@ -246,14 +280,31 @@ authenticated by a bearer API key (mint one at **MCP Keys** in the nav — the p
 once). Every tool call re-runs the exact same `requireMembership` check the web app uses, so an
 MCP client can never see or act on a business its key's user doesn't belong to.
 
-Tools exposed:
+Read tools:
 
 - `list_businesses` — every business the caller belongs to
+- `list_expenses` — expenses for a business, with date/category/status/text-search filters
 - `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
   must match that business's already-configured inbox folder (verified, never trusted blindly)
 - `get_import_status` — counts and per-item detail for an import batch
 - `list_review_items` — expenses pending review and why
 - `get_totals` — posted totals / monthly / category breakdown for a date range
+
+Write tools:
+
+- `create_expense` — records a new expense (same validation and USD/currency-review rules as
+  manual entry in the app). Takes an optional `receiptDriveLink` — a Drive share link or bare
+  file id — for the common "I already looked at the receipt myself, here's the link" flow: the
+  file is fetched once (to verify it's real and to dedupe against receipts ingested any other
+  way), then linked, honoring `DRIVE_RECEIPT_MODE` from §2 for whether a copy gets stored.
+- `update_expense` — edits an existing expense; status is recomputed from the result exactly as
+  it would be from an edit in the app.
+- `attach_receipt_to_expense` — links a Drive file (link or bare id) to an expense that already
+  exists, for attaching a receipt you find after the fact.
+
+All three go through `src/server/expenseService.ts`/`src/server/receiptLinkService.ts` — the
+exact same functions the web app's manual-entry and receipt flows use — so there's exactly one
+place currency-routing, category validation, and dedup rules live, not a second copy for MCP.
 
 ### Connecting a client
 
@@ -306,6 +357,12 @@ no live Google Drive or OCR credentials:
   (`tests/reporting.test.ts`)
 - Inbox/backup folder overlap (same folder, nested folder, ancestor folder) is rejected
   (`tests/driveImport.test.ts`)
+- Reference-mode Drive receipts (no stored copy) work end to end — ingest, backup, restore, and
+  the download route returning a Drive link instead of a signed URL — and `DRIVE_RECEIPT_MODE=copy`
+  restores the original always-store-a-copy behavior (`tests/driveReceiptMode.test.ts`)
+- MCP `create_expense`/`update_expense`/`attach_receipt_to_expense` work end to end, including
+  the same cross-method dedup as uploads/imports and the same 403 for a business the caller
+  doesn't belong to (`tests/driveReceiptMode.test.ts`)
 
 ### Live checks that still need real credentials
 

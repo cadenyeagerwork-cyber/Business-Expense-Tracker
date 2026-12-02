@@ -175,7 +175,10 @@ enum ReceiptSource {
 model Receipt {
   id               String        @id @default(uuid())
   businessId       String
-  storageKey       String
+  // Null when the receipt is Drive-reference-only (DRIVE_RECEIPT_MODE=reference):
+  // the file lives only in Drive, identified by driveFileId, and is never
+  // copied into our own object storage. Always set for direct uploads.
+  storageKey       String?
   originalFilename String
   mimeType         String
   fileSizeBytes    Int

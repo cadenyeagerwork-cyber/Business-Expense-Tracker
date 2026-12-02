@@ -9,6 +9,7 @@ import { parseReceiptFields, billedToConflicts } from "@/server/receiptParsing";
 import { isReportableCurrency, normalizeCurrencyCode } from "@/lib/money";
 import { suggestCategoryForMerchant, recordMerchantCategoryConfirmation } from "@/server/expenseService";
 import { UNCATEGORIZED_KEY } from "@/lib/categories";
+import { isDriveReferenceMode } from "@/lib/driveReceiptMode";
 
 export interface IngestFileInput {
   businessId: string;
@@ -116,11 +117,18 @@ export async function processImportItem(
         });
       }
 
-      const storage = await getStorageAdapter();
       const receiptId = randomUUID();
-      const ext = extensionFor(mimeType, importItem.originalFilename ?? importItem.driveFileName ?? "");
-      const storageKey = `${importItem.businessId}/receipts/${receiptId}${ext}`;
-      await storage.putObject(storageKey, buffer, mimeType);
+      // Direct uploads always get a stored copy (there's no Drive file to
+      // fall back to). Drive-sourced files only get one when reference
+      // mode is off — see src/lib/driveReceiptMode.ts.
+      const needsStorageCopy = importItem.source === "DIRECT_UPLOAD" || !isDriveReferenceMode();
+      let storageKey: string | null = null;
+      if (needsStorageCopy) {
+        const storage = await getStorageAdapter();
+        const ext = extensionFor(mimeType, importItem.originalFilename ?? importItem.driveFileName ?? "");
+        storageKey = `${importItem.businessId}/receipts/${receiptId}${ext}`;
+        await storage.putObject(storageKey, buffer, mimeType);
+      }
 
       receipt = await prisma.receipt.create({
         data: {
@@ -270,12 +278,14 @@ export async function retryImportItem(importItemId: string): Promise<ImportItem>
   let buffer: Buffer;
   let mimeType: string;
 
-  if (importItem.receipt) {
+  if (importItem.receipt?.storageKey) {
     // We already stored the bytes before the failure occurred — reuse them.
     const storage = await getStorageAdapter();
     buffer = await storage.getObject(importItem.receipt.storageKey);
     mimeType = importItem.receipt.mimeType;
   } else if (importItem.source === "DRIVE_IMPORT" && importItem.driveFileId) {
+    // Either no stored copy yet, or this is a reference-mode receipt with
+    // no copy at all — either way, re-fetch straight from Drive.
     const { fetchDriveFileContent } = await import("@/server/driveClient");
     const fetched = await fetchDriveFileContent(importItem.businessId, importItem.driveFileId);
     buffer = fetched.buffer;

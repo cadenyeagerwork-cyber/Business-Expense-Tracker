@@ -152,7 +152,9 @@ describe("Google Drive backup and restore", () => {
     // under the new business, not just referenced in the DB.
     const { getStorageAdapter } = await import("@/lib/storage");
     const storage = await getStorageAdapter();
-    const bytes = await storage.getObject(receiptRow!.receipts[0].storageKey);
+    const storageKey = receiptRow!.receipts[0].storageKey;
+    expect(storageKey).toBeTruthy(); // this fixture is a DIRECT_UPLOAD, always stored
+    const bytes = await storage.getObject(storageKey!);
     expect(bytes.byteLength).toBeGreaterThan(0);
   });
 

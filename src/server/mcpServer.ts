@@ -6,7 +6,8 @@ import { listBusinessesForUser } from "@/server/businessService";
 import { prisma } from "@/lib/prisma";
 import { startDriveImport } from "@/server/driveImportService";
 import { getImportBatchStatus, listReviewItems } from "@/server/importBatchService";
-import { getDashboardTotals } from "@/server/expenseService";
+import { getDashboardTotals, createExpense, updateExpense, listExpenses } from "@/server/expenseService";
+import { attachDriveReceiptLink } from "@/server/receiptLinkService";
 
 function jsonResult(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -138,6 +139,138 @@ export function buildMcpServer(user: AuthedUser): McpServer {
         await requireMembership(user.id, businessId);
         const totals = await getDashboardTotals(businessId, dateFrom, dateTo);
         return jsonResult(totals);
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_expenses",
+    {
+      title: "List expenses",
+      description: "Lists expenses for a business, optionally filtered by date range, category, status, or a text search over merchant/notes — useful for checking what's already recorded before adding a new one.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+        search: z.string().optional(),
+        dateFrom: z.string().optional(),
+        dateTo: z.string().optional(),
+        categoryId: z.string().uuid().optional(),
+        status: z.enum(["POSTED", "PENDING_REVIEW"]).optional(),
+      },
+    },
+    async ({ businessId, ...filters }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const expenses = await listExpenses(businessId, filters);
+        return jsonResult({
+          expenses: expenses.map((e) => ({
+            id: e.id,
+            merchant: e.merchant,
+            transactionDate: e.transactionDate,
+            amount: e.amount?.toString() ?? null,
+            currency: e.currency,
+            category: e.category?.name ?? null,
+            notes: e.notes,
+            status: e.status,
+            reviewReason: e.reviewReason,
+            receiptCount: e.receipts.length,
+          })),
+        });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "create_expense",
+    {
+      title: "Create an expense",
+      description:
+        "Records a new expense for a business — the write counterpart to manual entry in the app. Date, amount, and currency are required; leaving one out (or a non-USD currency) sends it to review instead of guessing. Optionally pass receiptDriveLink (a Drive share link, or a bare file id) to attach a receipt you've already looked at yourself; it's fetched once to verify it's real and to dedupe against receipts ingested any other way.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+        merchant: z.string().min(1),
+        transactionDate: z.string().nullable().optional(),
+        amount: z.string().nullable().optional(),
+        currency: z.string().default("USD"),
+        categoryId: z.string().uuid().nullable().optional(),
+        notes: z.string().nullable().optional(),
+        receiptDriveLink: z.string().optional(),
+      },
+    },
+    async ({ businessId, merchant, transactionDate, amount, currency, categoryId, notes, receiptDriveLink }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const expense = await createExpense(businessId, user.id, {
+          merchant,
+          transactionDate: transactionDate ?? null,
+          amount: amount ?? null,
+          currency,
+          categoryId: categoryId ?? undefined,
+          notes: notes ?? null,
+        });
+
+        let receipt = null;
+        if (receiptDriveLink) {
+          receipt = await attachDriveReceiptLink(businessId, expense.id, receiptDriveLink);
+        }
+
+        return jsonResult({
+          expense: { id: expense.id, status: expense.status, reviewReason: expense.reviewReason },
+          receipt: receipt ? { id: receipt.id, driveFileId: receipt.driveFileId } : null,
+        });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "update_expense",
+    {
+      title: "Update an expense",
+      description: "Edits an existing expense's fields. Only the fields you pass are changed. Status is recomputed automatically from the resulting date/amount/currency, exactly like editing it in the app.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+        expenseId: z.string().uuid(),
+        merchant: z.string().min(1).optional(),
+        transactionDate: z.string().nullable().optional(),
+        amount: z.string().nullable().optional(),
+        currency: z.string().optional(),
+        categoryId: z.string().uuid().nullable().optional(),
+        notes: z.string().nullable().optional(),
+      },
+    },
+    async ({ businessId, expenseId, ...fields }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const expense = await updateExpense(businessId, expenseId, fields);
+        return jsonResult({ expense: { id: expense.id, status: expense.status, reviewReason: expense.reviewReason } });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "attach_receipt_to_expense",
+    {
+      title: "Attach a Drive receipt link to an expense",
+      description:
+        "Links a Google Drive file (share link or bare file id) to an existing expense as its receipt. The file is fetched once from the business's connected Drive account to verify access and to dedupe against receipts ingested any other way.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+        expenseId: z.string().uuid(),
+        driveLink: z.string().min(1),
+      },
+    },
+    async ({ businessId, expenseId, driveLink }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const receipt = await attachDriveReceiptLink(businessId, expenseId, driveLink);
+        return jsonResult({ receipt: { id: receipt.id, driveFileId: receipt.driveFileId } });
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : "Unknown error");
       }
