@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/http";
-import { getDriveClientForUser } from "@/lib/drive/factory";
+import { getDriveClientForBusiness } from "@/lib/drive/factory";
 import { ingestReceiptFile } from "@/server/receiptPipeline";
 import { getImportBatchStatus } from "@/server/importBatchService";
 
@@ -27,7 +27,7 @@ export async function startDriveImport(businessId: string, triggeredByUserId: st
   let skippedUnsupported = 0;
 
   try {
-    const client = await getDriveClientForUser(mapping.driveConnectionUserId);
+    const client = await getDriveClientForBusiness(businessId);
     const files = await client.listFolderFiles(mapping.driveFolderId);
 
     for (const file of files) {

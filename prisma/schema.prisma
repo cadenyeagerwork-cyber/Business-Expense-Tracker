@@ -18,7 +18,7 @@ model User {
   updatedAt    DateTime @updatedAt
 
   memberships    Membership[]
-  driveConnection DriveConnection?
+  connectedDriveConnections DriveConnection[] @relation("DriveConnectionConnectedBy")
   mcpApiKeys     McpApiKey[]
   uploadedReceipts Receipt[] @relation("ReceiptUploadedBy")
   createdExpenses  Expense[] @relation("ExpenseCreatedBy")
@@ -79,6 +79,7 @@ model Business {
   categories           Category[]
   expenses             Expense[]
   receipts              Receipt[]
+  driveConnection       DriveConnection?
   driveFolderMappings   DriveFolderMapping[]
   importBatches         ImportBatch[]
   backupSnapshots       BackupSnapshot[]
@@ -264,9 +265,14 @@ model ImportItem {
 
 // ---------- Google Drive ----------
 
+// One Drive connection per BUSINESS, not per user — different businesses
+// (even owned by the same person) can connect entirely different Google
+// accounts. connectedByUserId is kept only as an audit trail of who set
+// it up; it has no bearing on which account's tokens get used.
 model DriveConnection {
   id                String   @id @default(uuid())
-  userId            String   @unique
+  businessId        String   @unique
+  connectedByUserId String?
   googleAccountEmail String
   accessToken       String
   refreshToken      String
@@ -275,7 +281,8 @@ model DriveConnection {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  connectedBy   User?    @relation("DriveConnectionConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
 }
 
 enum DriveFolderKind {
@@ -289,7 +296,6 @@ model DriveFolderMapping {
   kind              DriveFolderKind
   driveFolderId     String
   driveFolderName   String
-  driveConnectionUserId String
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 

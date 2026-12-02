@@ -103,7 +103,7 @@ describe("Google Drive backup and restore", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const backupFolder = fake.seedFolder("Knox Backups");
-    await setFolderMapping(business.id, user.id, "BACKUP", backupFolder);
+    await setFolderMapping(business.id, "BACKUP", backupFolder);
 
     const snapshot = await runBackup(business.id, "MANUAL", user.id);
     expect(snapshot.status).toBe("COMPLETED");
@@ -166,7 +166,7 @@ describe("Google Drive backup and restore", () => {
     const backupFolder = fake.seedFolder("Knox Backups");
 
     __setDriveClientFactoryForTests(async () => fake);
-    await setFolderMapping(business.id, user.id, "BACKUP", backupFolder);
+    await setFolderMapping(business.id, "BACKUP", backupFolder);
 
     const firstSnapshot = await runBackup(business.id, "MANUAL", user.id);
     expect(firstSnapshot.status).toBe("COMPLETED");
@@ -200,7 +200,7 @@ describe("Google Drive backup and restore", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const backupFolder = fake.seedFolder("Knox Backups");
-    await setFolderMapping(business.id, user.id, "BACKUP", backupFolder);
+    await setFolderMapping(business.id, "BACKUP", backupFolder);
 
     const snapshot = await runBackup(business.id, "MANUAL", user.id);
     const zipBuffer = await fake.zipFolder(snapshot.driveFolderId!);

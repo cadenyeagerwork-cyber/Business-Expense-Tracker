@@ -18,9 +18,9 @@ const schema = z.object({ kind: z.enum(["INBOX", "BACKUP"]), folderId: z.string(
 export async function POST(req: NextRequest, { params }: { params: Promise<{ businessId: string }> }) {
   return withErrorHandling(async () => {
     const { businessId } = await params;
-    const { user } = await requireBusinessContext(businessId, { minRole: "OWNER" });
+    await requireBusinessContext(businessId, { minRole: "OWNER" });
     const body = schema.parse(await req.json());
-    const mapping = await setFolderMapping(businessId, user.id, body.kind, body.folderId);
+    const mapping = await setFolderMapping(businessId, body.kind, body.folderId);
     return NextResponse.json({ mapping });
   });
 }

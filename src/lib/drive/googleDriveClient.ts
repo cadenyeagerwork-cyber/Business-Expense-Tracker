@@ -37,7 +37,10 @@ export function getAuthUrl(state: string): string {
   });
 }
 
-export async function handleOAuthCallback(userId: string, code: string): Promise<void> {
+/** Completes the OAuth flow for one business's Drive connection.
+ * `connectedByUserId` is recorded only as an audit trail — it has no
+ * bearing on which account's tokens get used later. */
+export async function handleOAuthCallback(businessId: string, connectedByUserId: string, code: string): Promise<void> {
   const client = getOAuthClient();
   const { tokens } = await client.getToken(code);
   if (!tokens.access_token || !tokens.refresh_token) {
@@ -59,9 +62,10 @@ export async function handleOAuthCallback(userId: string, code: string): Promise
   }
 
   await prisma.driveConnection.upsert({
-    where: { userId },
+    where: { businessId },
     create: {
-      userId,
+      businessId,
+      connectedByUserId,
       googleAccountEmail: email,
       accessToken: encryptSecret(tokens.access_token),
       refreshToken: encryptSecret(tokens.refresh_token),
@@ -69,6 +73,7 @@ export async function handleOAuthCallback(userId: string, code: string): Promise
       scope: tokens.scope ?? DRIVE_SCOPES.join(" "),
     },
     update: {
+      connectedByUserId,
       googleAccountEmail: email,
       accessToken: encryptSecret(tokens.access_token),
       refreshToken: encryptSecret(tokens.refresh_token),
@@ -78,10 +83,10 @@ export async function handleOAuthCallback(userId: string, code: string): Promise
   });
 }
 
-async function getAuthorizedClientForUser(userId: string) {
-  const connection = await prisma.driveConnection.findUnique({ where: { userId } });
+async function getAuthorizedClientForBusiness(businessId: string) {
+  const connection = await prisma.driveConnection.findUnique({ where: { businessId } });
   if (!connection) {
-    throw new Error("This user has not connected Google Drive");
+    throw new Error("This business has not connected Google Drive");
   }
 
   const client = getOAuthClient();
@@ -94,7 +99,7 @@ async function getAuthorizedClientForUser(userId: string) {
   client.on("tokens", async (tokens) => {
     if (tokens.access_token) {
       await prisma.driveConnection.update({
-        where: { userId },
+        where: { businessId },
         data: {
           accessToken: encryptSecret(tokens.access_token),
           tokenExpiry: new Date(tokens.expiry_date ?? Date.now() + 3600_000),
@@ -114,8 +119,8 @@ export class GoogleDriveClient implements DriveClient {
     this.drive = google.drive({ version: "v3", auth });
   }
 
-  static async forUser(userId: string): Promise<GoogleDriveClient> {
-    const auth = await getAuthorizedClientForUser(userId);
+  static async forBusiness(businessId: string): Promise<GoogleDriveClient> {
+    const auth = await getAuthorizedClientForBusiness(businessId);
     return new GoogleDriveClient(auth);
   }
 

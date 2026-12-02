@@ -2,8 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/http";
 import { sha256Hex } from "@/lib/crypto";
 import { extractDriveFileId } from "@/lib/drive/driveLinks";
-import { getAnyDriveConnectionUserId } from "@/server/driveFolderService";
-import { getDriveClientForUser } from "@/lib/drive/factory";
+import { getDriveClientForBusiness } from "@/lib/drive/factory";
 import { getStorageAdapter } from "@/lib/storage";
 import { isDriveReferenceMode } from "@/lib/driveReceiptMode";
 
@@ -37,8 +36,7 @@ export async function attachDriveReceiptLink(
     return prisma.receipt.update({ where: { id: existingByDriveId.id }, data: { expenseId } });
   }
 
-  const connectionUserId = await getAnyDriveConnectionUserId(businessId);
-  const client = await getDriveClientForUser(connectionUserId);
+  const client = await getDriveClientForBusiness(businessId);
 
   let fetched;
   try {

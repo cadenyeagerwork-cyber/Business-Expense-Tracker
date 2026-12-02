@@ -152,13 +152,18 @@ they do now (as Drive links).
 
 Drive serves two independent purposes per business: an **optional inbox** (read existing
 receipt files you already saved there) and a **backup destination** (write-only recovery
-copies). Both use one OAuth connection per user and the narrowest scope that supports folder
-picking: **`https://www.googleapis.com/auth/drive.file`**.
+copies). The connection itself is scoped **per business, not per user** —
+`DriveConnection.businessId` is the unique key (`prisma/schema.prisma`), so two businesses, even
+ones the same person manages, can connect entirely different Google accounts. Whoever connects
+it needs the OWNER role on that business; `connectedByUserId` is kept only as an audit trail and
+has no bearing on which account's tokens actually get used. Each connection uses the narrowest
+scope that supports folder picking: **`https://www.googleapis.com/auth/drive.file`** (plus the
+minimal, non-sensitive `userinfo.email` scope, used only to label which account is connected).
 
-Why this scope specifically:
+Why `drive.file` specifically:
 
-- It does **not** grant blanket read access to a user's entire Drive.
-- Once a user points the app at a folder (by pasting its folder ID, taken from the folder's
+- It does **not** grant blanket read access to the connected account's entire Drive.
+- Once someone points a business at a folder (by pasting its folder ID, taken from the folder's
   Drive URL), the app can read that folder's contents and everything under it, and can create
   files/folders of its own — both inbox reading and backup writing need exactly this and
   nothing more.
@@ -169,9 +174,13 @@ Why this scope specifically:
 
 1. In Google Cloud Console, create an OAuth 2.0 Client ID (type: Web application).
 2. Add an authorized redirect URI matching `GOOGLE_REDIRECT_URI` in your `.env`
-   (e.g. `http://localhost:3000/api/drive/oauth/callback`).
+   (e.g. `http://localhost:3000/api/drive/oauth/callback`) — this stays the same regardless of
+   which business is connecting; the business id travels through the OAuth `state` param, not
+   the URL.
 3. Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env`.
-4. In the app, go to **Drive & Backups** → **Connect Google Drive**.
+4. In the app, switch to the business you want to connect, then go to **Drive & Backups** →
+   **Connect Google Drive**. Repeat per business — each one gets its own "Connect"/"Disconnect"
+   on its own Drive & Backups page, and nothing is shared between them.
 5. Open the target folder in Drive, copy its ID from the URL
    (`drive.google.com/drive/folders/<THIS_PART>`), and paste it as the inbox and/or backup
    folder for the active business.
@@ -385,6 +394,9 @@ no live Google Drive or OCR credentials:
 - MCP `create_expense`/`update_expense`/`attach_receipt_to_expense` work end to end, including
   the same cross-method dedup as uploads/imports and the same 403 for a business the caller
   doesn't belong to (`tests/driveReceiptMode.test.ts`)
+- Drive connections are fully isolated per business (even across two businesses the same user
+  owns): disconnecting one never touches another business's connection or folder mappings, and
+  only an OWNER can disconnect or start a new connection (`tests/driveConnectionPerBusiness.test.ts`)
 
 ### Live checks that still need real credentials
 

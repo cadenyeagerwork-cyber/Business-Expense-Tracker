@@ -35,7 +35,7 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
 
   const refresh = useCallback(async () => {
     const [s, m, b] = await Promise.all([
-      fetch("/api/drive/status").then((r) => r.json()),
+      fetch(`/api/businesses/${businessId}/drive/status`).then((r) => r.json()),
       fetch(`/api/businesses/${businessId}/drive/folders`).then((r) => r.json()),
       fetch(`/api/businesses/${businessId}/backups`).then((r) => r.json()),
     ]);
@@ -86,23 +86,44 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
     if (res.ok) refresh();
   }
 
+  async function disconnect() {
+    if (!confirm("Disconnect this business's Google Drive account? Its inbox and backup folder settings will be cleared too.")) return;
+    setBusy(true);
+    setMessage(null);
+    const res = await fetch(`/api/businesses/${businessId}/drive/connection`, { method: "DELETE" });
+    setBusy(false);
+    setMessage(res.ok ? "Disconnected." : "Could not disconnect.");
+    if (res.ok) refresh();
+  }
+
   if (!status) return <p className="muted">Loading...</p>;
 
   return (
     <div>
       <div className="card">
         <h2>Google Drive connection</h2>
+        <p className="muted">
+          Each business connects its own Drive account — a different business can use a
+          completely different Google account if you want.
+        </p>
         {!status.driveConfigured && (
           <p className="error-text">
             Google OAuth is not configured on this server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET). See the README.
           </p>
         )}
         {status.driveConfigured && !status.connected && (
-          <a href="/api/drive/oauth/start">
+          <a href={`/api/drive/oauth/start?businessId=${businessId}`}>
             <button type="button">Connect Google Drive</button>
           </a>
         )}
-        {status.connected && <p>Connected as {status.googleAccountEmail}</p>}
+        {status.connected && (
+          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+            <p>Connected as {status.googleAccountEmail}</p>
+            <button type="button" className="secondary" disabled={busy} onClick={disconnect}>
+              Disconnect
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="card">

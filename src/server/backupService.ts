@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/http";
 import { sha256Hex } from "@/lib/crypto";
 import { getStorageAdapter } from "@/lib/storage";
-import { getDriveClientForUser } from "@/lib/drive/factory";
+import { getDriveClientForBusiness } from "@/lib/drive/factory";
 import { buildBusinessExport, buildLedgerCsv } from "@/server/exportFormat";
 
 function snapshotFolderName(date: Date): string {
@@ -32,7 +32,7 @@ export async function runBackup(businessId: string, trigger: BackupTrigger, user
   });
 
   try {
-    const client = await getDriveClientForUser(mapping.driveConnectionUserId);
+    const client = await getDriveClientForBusiness(businessId);
     const now = new Date();
     const folderName = snapshotFolderName(now);
     const snapshotFolder = await client.createFolder(folderName, mapping.driveFolderId);

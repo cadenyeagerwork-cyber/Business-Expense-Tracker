@@ -1,6 +1,6 @@
 import type { DriveClient } from "@/lib/drive/types";
 
-type DriveClientFactory = (userId: string) => Promise<DriveClient>;
+type DriveClientFactory = (businessId: string) => Promise<DriveClient>;
 
 let testOverride: DriveClientFactory | null = null;
 
@@ -13,8 +13,8 @@ export function __setDriveClientFactoryForTests(factory: DriveClientFactory | nu
   testOverride = factory;
 }
 
-export async function getDriveClientForUser(userId: string): Promise<DriveClient> {
-  if (testOverride) return testOverride(userId);
+export async function getDriveClientForBusiness(businessId: string): Promise<DriveClient> {
+  if (testOverride) return testOverride(businessId);
   const { GoogleDriveClient } = await import("@/lib/drive/googleDriveClient");
-  return GoogleDriveClient.forUser(userId);
+  return GoogleDriveClient.forBusiness(businessId);
 }

@@ -34,7 +34,7 @@ describe("Drive receipt reference mode (DRIVE_RECEIPT_MODE)", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
-    await setFolderMapping(business.id, user.id, "INBOX", inboxFolder);
+    await setFolderMapping(business.id, "INBOX", inboxFolder);
     fake.seedFile(inboxFolder, "r1.pdf", "application/pdf", await renderTextAsPdfBuffer(knoxDetailingReceiptLines()));
 
     await startDriveImport(business.id, user.id);
@@ -51,8 +51,8 @@ describe("Drive receipt reference mode (DRIVE_RECEIPT_MODE)", () => {
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
     const backupFolder = fake.seedFolder("Backups");
-    await setFolderMapping(business.id, user.id, "INBOX", inboxFolder);
-    await setFolderMapping(business.id, user.id, "BACKUP", backupFolder);
+    await setFolderMapping(business.id, "INBOX", inboxFolder);
+    await setFolderMapping(business.id, "BACKUP", backupFolder);
     fake.seedFile(inboxFolder, "r1.pdf", "application/pdf", await renderTextAsPdfBuffer(knoxDetailingReceiptLines({ total: "88.00" })));
 
     await startDriveImport(business.id, user.id);
@@ -78,7 +78,7 @@ describe("Drive receipt reference mode (DRIVE_RECEIPT_MODE)", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
-    await setFolderMapping(business.id, user.id, "INBOX", inboxFolder);
+    await setFolderMapping(business.id, "INBOX", inboxFolder);
     fake.seedFile(inboxFolder, "r1.pdf", "application/pdf", await renderTextAsPdfBuffer(knoxDetailingReceiptLines()));
 
     await startDriveImport(business.id, user.id);
@@ -97,7 +97,7 @@ describe("Drive receipt reference mode (DRIVE_RECEIPT_MODE)", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
-    await setFolderMapping(business.id, user.id, "INBOX", inboxFolder);
+    await setFolderMapping(business.id, "INBOX", inboxFolder);
     fake.seedFile(inboxFolder, "r1.pdf", "application/pdf", await renderTextAsPdfBuffer(knoxDetailingReceiptLines()));
     await startDriveImport(business.id, user.id);
     const receipt = await prisma.receipt.findFirstOrThrow({ where: { businessId: business.id } });
@@ -124,7 +124,7 @@ describe("MCP write tools", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
-    await setFolderMapping(business.id, user.id, "INBOX", inboxFolder);
+    await setFolderMapping(business.id, "INBOX", inboxFolder);
     const fileBuffer = await renderTextAsPdfBuffer(knoxDetailingReceiptLines({ total: "99.00" }));
     const fileId = fake.seedFile(inboxFolder, "ai-read-receipt.pdf", "application/pdf", fileBuffer);
 
@@ -194,7 +194,7 @@ describe("MCP write tools", () => {
     const fake = new FakeDriveClient();
     __setDriveClientFactoryForTests(async () => fake);
     const backupFolder = fake.seedFolder("Backups");
-    await setFolderMapping(business.id, user.id, "BACKUP", backupFolder); // any connected folder works for lookup
+    await setFolderMapping(business.id, "BACKUP", backupFolder); // any connected folder works for lookup
     const fileId = fake.seedFile(backupFolder, "late-receipt.pdf", "application/pdf", Buffer.from("pdf bytes"));
 
     const authedUser: AuthedUser = { id: user.id, email: "mcpwrite3@example.com", name: "T" };
