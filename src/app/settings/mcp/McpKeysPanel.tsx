@@ -14,6 +14,18 @@ export function McpKeysPanel() {
   const [keys, setKeys] = useState<Key[]>([]);
   const [name, setName] = useState("");
   const [newKey, setNewKey] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const mcpUrl = typeof window !== "undefined" ? `${window.location.origin}/api/mcp` : "/api/mcp";
+
+  async function copyUrl() {
+    try {
+      await navigator.clipboard.writeText(mcpUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard API unavailable — the field is still selectable/copyable by hand
+    }
+  }
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/mcp/keys");
@@ -48,6 +60,20 @@ export function McpKeysPanel() {
 
   return (
     <div>
+      <div className="card">
+        <h3 style={{ marginBottom: "0.5rem" }}>Server URL</h3>
+        <p className="muted">
+          Paste this into your MCP client&apos;s server/endpoint field, alongside one of the API keys
+          below (as an <code>Authorization: Bearer &lt;key&gt;</code> header).
+        </p>
+        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+          <input readOnly value={mcpUrl} style={{ flex: 1, fontFamily: "monospace" }} onFocus={(e) => e.target.select()} />
+          <button type="button" className="secondary" onClick={copyUrl}>
+            {copied ? "Copied!" : "Copy"}
+          </button>
+        </div>
+      </div>
+
       <form onSubmit={createKey} className="card" style={{ display: "flex", gap: "0.5rem" }}>
         <input placeholder="Key name (e.g. Claude Desktop)" value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit" disabled={!name}>
