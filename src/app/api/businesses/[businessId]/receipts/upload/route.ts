@@ -57,7 +57,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bus
         uploadedByUserId: user.id,
         importBatchId: batch.id,
       });
-      results.push({ filename: file.name, status: item.status, reviewReason: item.reviewReason, importItemId: item.id });
+      results.push({
+        filename: file.name,
+        status: item.status,
+        reviewReason: item.reviewReason,
+        failureReason: item.failureReason,
+        importItemId: item.id,
+      });
     }
 
     await prisma.importBatch.update({ where: { id: batch.id }, data: { status: "COMPLETED", finishedAt: new Date() } });

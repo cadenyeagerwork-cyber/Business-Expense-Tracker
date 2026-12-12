@@ -6,6 +6,7 @@ interface UploadResultItem {
   filename: string;
   status: string;
   reviewReason?: string | null;
+  failureReason?: string | null;
   reason?: string;
 }
 
@@ -70,7 +71,7 @@ export function UploadForm({ businessId }: { businessId: string }) {
                 <tr key={i}>
                   <td>{r.filename}</td>
                   <td>{r.status}</td>
-                  <td>{r.reviewReason ?? r.reason ?? ""}</td>
+                  <td>{r.reviewReason ?? r.failureReason ?? r.reason ?? ""}</td>
                 </tr>
               ))}
             </tbody>
