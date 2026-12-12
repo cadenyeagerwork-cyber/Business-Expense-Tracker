@@ -163,32 +163,50 @@ minimal, non-sensitive `userinfo.email` scope, used only to label which account 
 Why `drive.file` specifically:
 
 - It does **not** grant blanket read access to the connected account's entire Drive.
-- Once someone points a business at a folder (by pasting its folder ID, taken from the folder's
-  Drive URL), the app can read that folder's contents and everything under it, and can create
-  files/folders of its own — both inbox reading and backup writing need exactly this and
-  nothing more.
 - It is Google's recommended scope for "app reads/writes specific user-selected
   files/folders," and is far narrower than `drive.readonly` or `drive`.
 
+**Important consequence of that narrowness**: `drive.file` only grants access to files/folders
+the app *created itself*, or that the user explicitly selected through **Google Picker**.
+Pasting an existing folder's ID into a text field — which is how this was first built — does
+**not** grant access; Google returns a plain 404 "File not found" for it, indistinguishable from
+a typo, even though the ID is correct and the user owns the folder. The fix is Google Picker
+(`src/lib/googlePicker.ts`): when a user picks a folder through it, the grant covers that
+folder's contents going forward too, including files added to it later by any means — which is
+exactly what makes an ongoing "drop receipts here" inbox folder (and the MCP
+`create_expense`/`attach_receipt_to_expense` `receiptDriveLink` flow, for files saved inside a
+picked folder) work at all.
+
 ### Enable it
 
-1. In Google Cloud Console, create an OAuth 2.0 Client ID (type: Web application).
+1. In Google Cloud Console, create an OAuth 2.0 Client ID (type: Web application) and enable the
+   Google Drive API (APIs & Services → Library).
 2. Add an authorized redirect URI matching `GOOGLE_REDIRECT_URI` in your `.env`
    (e.g. `http://localhost:3000/api/drive/oauth/callback`) — this stays the same regardless of
    which business is connecting; the business id travels through the OAuth `state` param, not
    the URL.
 3. Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `.env`.
-4. In the app, switch to the business you want to connect, then go to **Drive & Backups** →
+4. Also create a separate **API key** (APIs & Services → Credentials → Create Credentials → API
+   key) for Google Picker — this is not the OAuth client, just a key. Restrict it (Application
+   restrictions → HTTP referrers) to your app's domain(s), and (API restrictions) to the Google
+   Picker API and Google Drive API. Set it as `NEXT_PUBLIC_GOOGLE_PICKER_API_KEY` — it's
+   intentionally public-side since Picker runs in the browser; the referrer restriction is what
+   keeps it from being usable from anywhere else.
+5. In the app, switch to the business you want to connect, then go to **Drive & Backups** →
    **Connect Google Drive**. Repeat per business — each one gets its own "Connect"/"Disconnect"
    on its own Drive & Backups page, and nothing is shared between them.
-5. Open the target folder in Drive, copy its ID from the URL
-   (`drive.google.com/drive/folders/<THIS_PART>`), and paste it as the inbox and/or backup
-   folder for the active business.
+6. Click **Choose folder from Drive** for the inbox and/or backup folder and pick an existing
+   folder (or one you've just created in Drive) through the picker dialog that opens.
 
 The app refuses to let a business's inbox and backup folders be the same folder, or nested
 inside one another (checked by walking both folders' ancestor chains — see
 `src/server/driveFolderService.ts`), so a backup write can never be picked up as an import
 source.
+
+Picker needs a live OAuth access token in the browser to authenticate the selection; it's
+fetched on demand from `GET /api/businesses/[businessId]/drive/picker-token` (OWNER-only, same
+gate as everything else Drive-configuration-related), scoped to `drive.file` already, and never
+persisted client-side beyond that one picker session.
 
 ### Without live Google credentials
 
@@ -411,6 +429,13 @@ since this environment has no Google OAuth client configured:
 3. End-to-end restore from a ZIP actually downloaded from Drive's web UI (the fixture test zips
    a `FakeDriveClient` folder with the identical structure Drive produces, but hasn't gone
    through Drive's own "download as ZIP" feature).
+4. The Google Picker folder-selection flow itself (`src/lib/googlePicker.ts`) — confirmed by
+   production testing that pasting a folder ID does *not* work under `drive.file` scope (Google
+   returns 404), which is what motivated building Picker in the first place, but the Picker
+   integration's own correctness (script loading, the picker dialog, the selection callback)
+   needs a real browser with a real Google account to verify — it can't be exercised by
+   `FakeDriveClient`, which only stands in for the Drive REST API, not Picker's separate
+   browser-side library.
 
 Everything else — all permission/authorization logic, the extraction/parsing pipeline, dedup,
 backup/restore mechanics, PDF generation, and MCP — runs the same code against real data either

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { pickDriveFolder } from "@/lib/googlePicker";
 
 interface DriveStatus {
   driveConfigured: boolean;
@@ -28,10 +29,9 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [mappings, setMappings] = useState<FolderMapping[]>([]);
   const [backups, setBackups] = useState<{ snapshots: BackupSnapshot[]; lastSuccessful: BackupSnapshot | null; lastFailed: BackupSnapshot | null } | null>(null);
-  const [inboxFolderId, setInboxFolderId] = useState("");
-  const [backupFolderId, setBackupFolderId] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const pickerApiKey = process.env.NEXT_PUBLIC_GOOGLE_PICKER_API_KEY;
 
   const refresh = useCallback(async () => {
     const [s, m, b] = await Promise.all([
@@ -61,6 +61,30 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
     setBusy(false);
     setMessage(res.ok ? `${kind} folder saved: ${body.mapping?.driveFolderName}` : body.error);
     if (res.ok) refresh();
+  }
+
+  async function chooseFolder(kind: "INBOX" | "BACKUP") {
+    if (!pickerApiKey) {
+      setMessage("NEXT_PUBLIC_GOOGLE_PICKER_API_KEY is not configured on this deployment. See the README.");
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const tokenRes = await fetch(`/api/businesses/${businessId}/drive/picker-token`);
+      const tokenBody = await tokenRes.json().catch(() => ({}));
+      if (!tokenRes.ok) {
+        setMessage(tokenBody.error ?? "Could not get a Drive access token");
+        return;
+      }
+      const picked = await pickDriveFolder(tokenBody.accessToken, pickerApiKey);
+      if (!picked) return; // user closed the picker
+      await saveFolder(kind, picked.id);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not open the Drive folder picker");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function runImport() {
@@ -129,14 +153,14 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
       <div className="card">
         <h2>Receipt inbox folder</h2>
         <p className="muted">
-          Files Claude/you drop into this Drive folder are imported the same way a direct upload is. Reading this
-          folder requires Drive access scoped to files you pick (drive.file) — see README for details.
+          Files Claude/you drop into this Drive folder are imported the same way a direct upload is. Pick an
+          existing folder below — that&apos;s what actually grants this app access to it (and everything later added
+          to it); pasting a folder ID directly does not work, by design (drive.file scope) — see README for details.
         </p>
         {mappings.find((m) => m.kind === "INBOX") && <p>Current: {mappings.find((m) => m.kind === "INBOX")?.driveFolderName}</p>}
         <div style={{ display: "flex", gap: "0.5rem" }}>
-          <input placeholder="Drive folder ID" value={inboxFolderId} onChange={(e) => setInboxFolderId(e.target.value)} />
-          <button type="button" disabled={busy || !inboxFolderId} onClick={() => saveFolder("INBOX", inboxFolderId)}>
-            Save inbox folder
+          <button type="button" disabled={busy || !status.connected} onClick={() => chooseFolder("INBOX")}>
+            Choose folder from Drive
           </button>
           <button type="button" className="secondary" disabled={busy} onClick={runImport}>
             Import now
@@ -147,14 +171,13 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
       <div className="card">
         <h2>Backup destination folder</h2>
         <p className="muted">
-          A separate folder from the inbox — backups are never read as import sources. Writing backups uses the same
-          narrow drive.file scope.
+          A separate folder from the inbox — backups are never read as import sources. Create a new folder in Drive
+          first if you don&apos;t already have one for this, then pick it below.
         </p>
         {mappings.find((m) => m.kind === "BACKUP") && <p>Current: {mappings.find((m) => m.kind === "BACKUP")?.driveFolderName}</p>}
         <div style={{ display: "flex", gap: "0.5rem" }}>
-          <input placeholder="Drive folder ID" value={backupFolderId} onChange={(e) => setBackupFolderId(e.target.value)} />
-          <button type="button" disabled={busy || !backupFolderId} onClick={() => saveFolder("BACKUP", backupFolderId)}>
-            Save backup folder
+          <button type="button" disabled={busy || !status.connected} onClick={() => chooseFolder("BACKUP")}>
+            Choose folder from Drive
           </button>
           <button type="button" disabled={busy} onClick={runBackup}>
             Back up now

@@ -106,6 +106,20 @@ describe("Drive connection is per-business, not per-user", () => {
     expect(await prisma.driveConnection.findUnique({ where: { businessId: business.id } })).not.toBeNull();
   });
 
+  it("the picker-token route requires OWNER membership before ever touching Drive", async () => {
+    const { business } = await createUserWithBusiness("perbiz6owner@example.com", "Business A");
+    const { user: memberUser } = await createUserWithBusiness("perbiz6member@example.com", "Business M");
+    await addMember(memberUser.id, business.id, "MEMBER");
+    await seedDriveConnection(business.id, "account-a@gmail.com");
+
+    await mockSessionAs(memberUser.id, "perbiz6member@example.com");
+    const { GET } = await import("@/app/api/businesses/[businessId]/drive/picker-token/route");
+    const req = new NextRequest(`http://localhost/api/businesses/${business.id}/drive/picker-token`);
+    const res = await GET(req, { params: Promise.resolve({ businessId: business.id }) });
+
+    expect(res.status).toBe(403);
+  });
+
   it("the OAuth start route requires a businessId and OWNER membership on it", async () => {
     const { user, business } = await createUserWithBusiness("perbiz5@example.com", "Business A");
     const { user: otherUser } = await createUserWithBusiness("perbiz5other@example.com", "Business Other");

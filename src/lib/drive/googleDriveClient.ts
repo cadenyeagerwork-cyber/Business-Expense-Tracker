@@ -112,6 +112,20 @@ async function getAuthorizedClientForBusiness(businessId: string) {
   return client;
 }
 
+/**
+ * Returns a currently-valid access token for this business's Drive
+ * connection, refreshing it first if it's expired or close to it. Used to
+ * hand a short-lived token to the browser for Google Picker — Picker needs
+ * a real OAuth access token client-side to grant access to whatever the
+ * user selects; it's never persisted beyond that one picker session.
+ */
+export async function getFreshAccessTokenForBusiness(businessId: string): Promise<string> {
+  const client = await getAuthorizedClientForBusiness(businessId);
+  const { token } = await client.getAccessToken();
+  if (!token) throw new Error("Could not obtain a Drive access token for this business");
+  return token;
+}
+
 export class GoogleDriveClient implements DriveClient {
   private drive: drive_v3.Drive;
 
