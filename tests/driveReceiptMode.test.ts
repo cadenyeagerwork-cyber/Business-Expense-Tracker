@@ -119,6 +119,37 @@ describe("Drive receipt reference mode (DRIVE_RECEIPT_MODE)", () => {
 });
 
 describe("MCP write tools", () => {
+  it("list_categories lets an MCP caller resolve a categoryId by name before create_expense, and is membership-gated", async () => {
+    const { user, business } = await createUserWithBusiness("mcpcats1@example.com", "Knox Prestige Detailing");
+    const { user: otherUser } = await createUserWithBusiness("mcpcats2@example.com", "Other Business");
+
+    const server = buildMcpServer({ id: user.id, email: "mcpcats1@example.com", name: "T" });
+    const result = await getTool(server, "list_categories").handler({ businessId: business.id });
+    const body = JSON.parse(result.content[0].text);
+
+    const meals = body.categories.find((c: { name: string }) => c.name === "Meals");
+    expect(meals).toBeTruthy();
+    expect(meals.cpaAttentionFlag).toBe(true);
+    expect(body.categories.find((c: { name: string }) => c.name === "Uncategorized")).toBeTruthy();
+
+    const createResult = await getTool(server, "create_expense").handler({
+      businessId: business.id,
+      merchant: "Diner",
+      transactionDate: "2026-07-01",
+      amount: "25.00",
+      currency: "USD",
+      categoryId: meals.id,
+    });
+    const created = JSON.parse(createResult.content[0].text);
+    expect(created.expense.status).toBe("POSTED");
+    const expenseRow = await prisma.expense.findUniqueOrThrow({ where: { id: created.expense.id } });
+    expect(expenseRow.categoryId).toBe(meals.id);
+
+    const otherServer = buildMcpServer({ id: otherUser.id, email: "mcpcats2@example.com", name: "O" });
+    const deniedResult = await getTool(otherServer, "list_categories").handler({ businessId: business.id });
+    expect(deniedResult.isError).toBe(true);
+  });
+
   it("create_expense with a pasted Drive link creates the expense and links the receipt, deduping against the same file by content hash", async () => {
     const { user, business } = await createUserWithBusiness("mcpwrite1@example.com", "Knox Prestige Detailing");
     const fake = new FakeDriveClient();

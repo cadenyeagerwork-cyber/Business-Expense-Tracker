@@ -106,7 +106,11 @@ Receipts are stored as objects, never in the database. `src/lib/storage/types.ts
 adapter contract (`putObject`, `getObject`, `deleteObject`, `getSignedDownloadUrl`). Every
 place that hands out a receipt download first calls `requireMembership(...)`, *then* asks the
 storage adapter for a short-lived signed URL (300s) — see
-`src/app/api/businesses/[businessId]/receipts/[receiptId]/download/route.ts`.
+`src/app/api/businesses/[businessId]/receipts/[receiptId]/download/route.ts`. Clicking a receipt
+anywhere in the app opens it in an in-page preview modal (`ReceiptPreviewModal`, an iframe), not
+a download — signed URLs are served with `Content-Disposition: inline` and the correct
+`Content-Type` for exactly that; a reference-mode Drive receipt uses Drive's own `/preview`
+embed URL the same way.
 
 - **`local`** (default, for dev/test): files live under `LOCAL_STORAGE_DIR`. Signed URLs are
   HMAC-signed tokens verified by `/api/files/download`, the same contract a cloud presigned URL
@@ -332,6 +336,9 @@ MCP client can never see or act on a business its key's user doesn't belong to.
 Read tools:
 
 - `list_businesses` — every business the caller belongs to
+- `list_categories` — a business's categories (id, name, system/custom, CPA-attention flag) —
+  call this before `create_expense`/`update_expense` to resolve a `categoryId` by name; there's
+  no other way to look one up, and leaving it out just defaults to Uncategorized
 - `list_expenses` — expenses for a business, with date/category/status/text-search filters
 - `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
   must match that business's already-configured inbox folder (verified, never trusted blindly)
@@ -412,6 +419,8 @@ no live Google Drive or OCR credentials:
 - MCP `create_expense`/`update_expense`/`attach_receipt_to_expense` work end to end, including
   the same cross-method dedup as uploads/imports and the same 403 for a business the caller
   doesn't belong to (`tests/driveReceiptMode.test.ts`)
+- MCP `list_categories` resolves a real `categoryId` an MCP caller can pass to `create_expense`,
+  and is membership-gated like every other tool (`tests/driveReceiptMode.test.ts`)
 - Drive connections are fully isolated per business (even across two businesses the same user
   owns): disconnecting one never touches another business's connection or folder mappings, and
   only an OWNER can disconnect or start a new connection (`tests/driveConnectionPerBusiness.test.ts`)

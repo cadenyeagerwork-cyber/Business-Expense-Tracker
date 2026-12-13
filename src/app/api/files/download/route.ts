@@ -1,6 +1,8 @@
+import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { verifyLocalFileToken } from "@/lib/storage/local";
 import { getStorageAdapter } from "@/lib/storage";
+import { mimeTypeForExtension } from "@/lib/mimeExtensions";
 
 /**
  * Serves locally-stored objects via a short-lived signed URL (the local
@@ -32,10 +34,16 @@ export async function GET(req: NextRequest) {
   try {
     const storage = await getStorageAdapter();
     const data = await storage.getObject(key);
+    // Inline, not attachment: this URL backs the in-app receipt preview
+    // (iframe), which needs the browser to render the content rather than
+    // download it. The content type is recovered from the storage key's
+    // own extension (set at ingestion from the receipt's validated
+    // mimeType), not from any client-supplied value.
+    const contentType = mimeTypeForExtension(path.extname(key));
     return new NextResponse(new Uint8Array(data), {
       headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Disposition": filename ? `attachment; filename="${filename}"` : "attachment",
+        "Content-Type": contentType,
+        "Content-Disposition": filename ? `inline; filename="${filename}"` : "inline",
       },
     });
   } catch {

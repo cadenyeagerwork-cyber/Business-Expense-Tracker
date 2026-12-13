@@ -28,6 +28,9 @@ export function extractDriveFileId(input: string): string | null {
   return null;
 }
 
-export function driveViewUrl(fileId: string): string {
-  return `https://drive.google.com/file/d/${fileId}/view`;
+/** The /preview path (not /view) is Google's documented format for
+ * embedding a file inline in an iframe — used for the in-app receipt
+ * preview modal. It also works fine opened directly in a tab. */
+export function driveEmbedUrl(fileId: string): string {
+  return `https://drive.google.com/file/d/${fileId}/preview`;
 }

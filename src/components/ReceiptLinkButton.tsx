@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { ReceiptPreviewModal } from "@/components/ReceiptPreviewModal";
 
 export function ReceiptLinkButton({
   businessId,
@@ -12,6 +13,7 @@ export function ReceiptLinkButton({
   label: string;
 }) {
   const [loading, setLoading] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   async function openReceipt() {
     setLoading(true);
@@ -19,7 +21,7 @@ export function ReceiptLinkButton({
       const res = await fetch(`/api/businesses/${businessId}/receipts/${receiptId}/download`);
       const body = await res.json();
       if (res.ok && body.url) {
-        window.open(body.url, "_blank");
+        setPreviewUrl(body.url);
       }
     } finally {
       setLoading(false);
@@ -27,8 +29,13 @@ export function ReceiptLinkButton({
   }
 
   return (
-    <button type="button" className="secondary" onClick={openReceipt} disabled={loading} style={{ marginRight: 4 }}>
-      {loading ? "..." : label}
-    </button>
+    <>
+      <button type="button" className="secondary" onClick={openReceipt} disabled={loading} style={{ marginRight: 4 }}>
+        {loading ? "..." : label}
+      </button>
+      {previewUrl && (
+        <ReceiptPreviewModal url={previewUrl} filename={label} onClose={() => setPreviewUrl(null)} />
+      )}
+    </>
   );
 }

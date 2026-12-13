@@ -46,10 +46,14 @@ export class S3StorageAdapter implements StorageAdapter {
   }
 
   async getSignedDownloadUrl(key: string, opts: SignedUrlOptions): Promise<string> {
+    // Inline, not attachment: this URL backs the in-app receipt preview
+    // (iframe), which needs the browser to render the content rather than
+    // download it. Content-Type is whatever was set on the object at
+    // upload time (see putObject above), not overridden here.
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
-      ResponseContentDisposition: opts.filename ? `attachment; filename="${opts.filename}"` : undefined,
+      ResponseContentDisposition: opts.filename ? `inline; filename="${opts.filename}"` : "inline",
     });
     return getSignedUrl(this.client, command, { expiresIn: opts.expiresInSeconds });
   }

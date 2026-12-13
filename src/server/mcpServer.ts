@@ -41,6 +41,37 @@ export function buildMcpServer(user: AuthedUser): McpServer {
   );
 
   server.registerTool(
+    "list_categories",
+    {
+      title: "List a business's expense categories",
+      description:
+        "Lists the categories available for a business (id, name, whether it's a preloaded Schedule-C category or custom, and whether it needs CPA attention). Call this before create_expense/update_expense to find the right categoryId by name — there is no other way to look one up.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+      },
+    },
+    async ({ businessId }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const categories = await prisma.category.findMany({
+          where: { businessId },
+          orderBy: [{ isSystem: "desc" }, { sortOrder: "asc" }, { name: "asc" }],
+        });
+        return jsonResult({
+          categories: categories.map((c) => ({
+            id: c.id,
+            name: c.name,
+            isSystem: c.isSystem,
+            cpaAttentionFlag: c.cpaAttentionFlag,
+          })),
+        });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
     "start_drive_import",
     {
       title: "Start a Drive receipt import",
@@ -188,7 +219,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
     {
       title: "Create an expense",
       description:
-        "Records a new expense for a business — the write counterpart to manual entry in the app. Date, amount, and currency are required; leaving one out (or a non-USD currency) sends it to review instead of guessing. Optionally pass receiptDriveLink (a Drive share link, or a bare file id) to attach a receipt you've already looked at yourself; it's fetched once to verify it's real and to dedupe against receipts ingested any other way.",
+        "Records a new expense for a business — the write counterpart to manual entry in the app. Date, amount, and currency are required; leaving one out (or a non-USD currency) sends it to review instead of guessing. Call list_categories first to find the right categoryId by name — if omitted, it defaults to Uncategorized rather than being guessed. Optionally pass receiptDriveLink (a Drive share link, or a bare file id) to attach a receipt you've already looked at yourself; it's fetched once to verify it's real and to dedupe against receipts ingested any other way.",
       inputSchema: {
         businessId: z.string().uuid(),
         merchant: z.string().min(1),
@@ -231,7 +262,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
     "update_expense",
     {
       title: "Update an expense",
-      description: "Edits an existing expense's fields. Only the fields you pass are changed. Status is recomputed automatically from the resulting date/amount/currency, exactly like editing it in the app.",
+      description: "Edits an existing expense's fields. Only the fields you pass are changed. Status is recomputed automatically from the resulting date/amount/currency, exactly like editing it in the app. Call list_categories to find a categoryId by name.",
       inputSchema: {
         businessId: z.string().uuid(),
         expenseId: z.string().uuid(),

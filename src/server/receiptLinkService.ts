@@ -5,6 +5,7 @@ import { extractDriveFileId } from "@/lib/drive/driveLinks";
 import { getDriveClientForBusiness } from "@/lib/drive/factory";
 import { getStorageAdapter } from "@/lib/storage";
 import { isDriveReferenceMode } from "@/lib/driveReceiptMode";
+import { extensionForMimeType } from "@/lib/mimeExtensions";
 
 /**
  * Attaches a receipt identified by a pasted Google Drive link (or bare
@@ -60,7 +61,8 @@ export async function attachDriveReceiptLink(
   let storageKey: string | null = null;
   if (!isDriveReferenceMode()) {
     const storage = await getStorageAdapter();
-    storageKey = `${businessId}/receipts/${fileId}`;
+    const ext = extensionForMimeType(fetched.mimeType ?? "");
+    storageKey = `${businessId}/receipts/${fileId}${ext}`;
     await storage.putObject(storageKey, fetched.buffer, fetched.mimeType ?? "application/octet-stream");
   }
 
