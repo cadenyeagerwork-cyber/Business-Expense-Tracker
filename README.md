@@ -261,6 +261,14 @@ set there (daily/weekly, a chosen UTC hour). Each run creates a dated folder
 If a backup fails partway through, that run is marked failed; the previous successful
 snapshot's folder and database row are completely untouched (each snapshot is independent).
 
+A backup does **not** fail just because one receipt's Drive file can't be fetched (this happens
+for unverified-link receipts — see §7 — whose bytes were never confirmed to exist). That one
+file is skipped and the backup otherwise completes normally; the UI reports how many were
+skipped so you know some receipts in the snapshot are metadata-only. Restoring such a snapshot
+recreates the receipt row (with its Drive link intact) but leaves it without a stored copy —
+the pre-existing manifest-checksum validation still fails the restore outright if a file the
+manifest *does* claim to include turns out corrupted or tampered with.
+
 ### Restoring
 
 Go to **Restore**, download a dated snapshot folder from Drive as a ZIP, and upload it. The app
@@ -350,9 +358,7 @@ Write tools:
 
 - `create_expense` — records a new expense (same validation and USD/currency-review rules as
   manual entry in the app). Takes an optional `receiptDriveLink` — a Drive share link or bare
-  file id — for the common "I already looked at the receipt myself, here's the link" flow: the
-  file is fetched once (to verify it's real and to dedupe against receipts ingested any other
-  way), then linked, honoring `DRIVE_RECEIPT_MODE` from §2 for whether a copy gets stored.
+  file id.
 - `update_expense` — edits an existing expense; status is recomputed from the result exactly as
   it would be from an edit in the app.
 - `attach_receipt_to_expense` — links a Drive file (link or bare id) to an expense that already
@@ -361,6 +367,34 @@ Write tools:
 All three go through `src/server/expenseService.ts`/`src/server/receiptLinkService.ts` — the
 exact same functions the web app's manual-entry and receipt flows use — so there's exactly one
 place currency-routing, category validation, and dedup rules live, not a second copy for MCP.
+
+#### Verified vs. unverified Drive links
+
+`receiptDriveLink`/`attach_receipt_to_expense` behave differently depending on whether the
+**business** has a completed Drive OAuth connection (`DriveConnection` row), not whether the
+caller or the file's owner does:
+
+- **Verified** (business has a Drive connection): the file is fetched once through that
+  connection, to confirm it's real, read its bytes for dedup against receipts ingested any other
+  way, and (per `DRIVE_RECEIPT_MODE` from §2) optionally store a copy. If the fetch fails — most
+  often because the file was never created by, or explicitly selected through the Picker into, a
+  folder this app's Drive connection can see (the `drive.file` scope limitation from §4) — the
+  tool call fails with an error saying so, rather than silently degrading.
+- **Unverified** (business has no Drive connection at all): the link is accepted on parsing
+  alone — hostname must be `drive.google.com`/`docs.google.com` (or a bare file id), and a file
+  id must be extractable — with **no network call to Drive whatsoever**. The receipt is stored
+  with `storageKey: null`, a generic `application/octet-stream` mime type, `fileSizeBytes: 0`,
+  and a dedup hash derived from the file id alone (so attaching the same unverified link twice
+  still collapses to one receipt, even though the bytes were never read). This exists so a
+  business can get receipts attached and categorized by an AI model over MCP before anyone has
+  gone through the Drive OAuth/Picker flow for that business — at the cost of no byte-level
+  verification that the file is real or still accessible, and no OCR-derived auto-fill from it.
+  Once the business completes a real Drive connection, every subsequent attach automatically
+  uses the verified path; existing unverified receipts are left as they are.
+
+In-app receipt preview (the modal opened from a receipt link) works the same for both — it
+points an iframe at the Drive file's `/preview` URL — except that an unverified link's embed can
+fail if the file isn't actually shared with anyone who can view it, since nothing ever checked.
 
 ### Connecting a client
 
@@ -378,7 +412,7 @@ npm test             # vitest run, against a real local Postgres test database
 ```
 
 `npm test` needs a running Postgres reachable at the `DATABASE_URL` in `.env.test`, migrated
-with `DATABASE_URL=... npx prisma migrate deploy`. All 26 tests run against **fixtures**, with
+with `DATABASE_URL=... npx prisma migrate deploy`. All tests run against **fixtures**, with
 no live Google Drive or OCR credentials:
 
 - OCR/text-extraction fixtures render a real PDF (via `pdfkit`) and, for "photo" tests,
@@ -424,6 +458,12 @@ no live Google Drive or OCR credentials:
 - Drive connections are fully isolated per business (even across two businesses the same user
   owns): disconnecting one never touches another business's connection or folder mappings, and
   only an OWNER can disconnect or start a new connection (`tests/driveConnectionPerBusiness.test.ts`)
+- Unverified Drive links (no Drive connection on the business): link parsing accepts Google
+  hosts/bare ids and rejects everything else, attaching one makes zero network calls, the same
+  link attached twice still dedupes, attaching automatically upgrades to the verified fetch-based
+  path once a connection exists, and a business with no fetchable receipt bytes still backs up
+  (with `skippedReceiptCount`) and restores (metadata-only, no stored copy)
+  (`tests/unverifiedDriveLinks.test.ts`)
 
 ### Live checks that still need real credentials
 

@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { createBusiness } from "@/server/businessService";
+import { encryptSecret } from "@/lib/crypto";
 
 export async function createUser(email: string, name = "Test User") {
   return prisma.user.create({
@@ -23,4 +24,24 @@ export async function getUncategorizedId(businessId: string): Promise<string> {
     where: { businessId_key: { businessId, key: "uncategorized" } },
   });
   return cat.id;
+}
+
+/** Seeds a real DriveConnection row. Needed on top of
+ * __setDriveClientFactoryForTests whenever a test must exercise
+ * connection-aware code paths (anything that checks whether a business
+ * has actually connected Drive, not just code that unconditionally calls
+ * getDriveClientForBusiness) — the fake-client factory override bypasses
+ * the DB lookup entirely, so without this the DriveConnection table stays
+ * empty regardless of what the fake client is configured to do. */
+export async function seedDriveConnection(businessId: string, email: string) {
+  return prisma.driveConnection.create({
+    data: {
+      businessId,
+      googleAccountEmail: email,
+      accessToken: encryptSecret("fake-access-token"),
+      refreshToken: encryptSecret("fake-refresh-token"),
+      tokenExpiry: new Date(Date.now() + 3600_000),
+      scope: "drive.file",
+    },
+  });
 }

@@ -1,27 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }));
 import { resetDb } from "./helpers/db";
-import { createUserWithBusiness, addMember } from "./helpers/factories";
+import { createUserWithBusiness, addMember, seedDriveConnection } from "./helpers/factories";
 import { prisma } from "@/lib/prisma";
-import { encryptSecret } from "@/lib/crypto";
 import { NextRequest } from "next/server";
 
 beforeEach(async () => {
   await resetDb();
 });
-
-async function seedDriveConnection(businessId: string, email: string) {
-  await prisma.driveConnection.create({
-    data: {
-      businessId,
-      googleAccountEmail: email,
-      accessToken: encryptSecret("fake-access-token"),
-      refreshToken: encryptSecret("fake-refresh-token"),
-      tokenExpiry: new Date(Date.now() + 3600_000),
-      scope: "drive.file",
-    },
-  });
-}
 
 function mockSessionAs(userId: string, email: string) {
   return import("next-auth").then(({ getServerSession }) => {

@@ -219,7 +219,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
     {
       title: "Create an expense",
       description:
-        "Records a new expense for a business — the write counterpart to manual entry in the app. Date, amount, and currency are required; leaving one out (or a non-USD currency) sends it to review instead of guessing. Call list_categories first to find the right categoryId by name — if omitted, it defaults to Uncategorized rather than being guessed. Optionally pass receiptDriveLink (a Drive share link, or a bare file id) to attach a receipt you've already looked at yourself; it's fetched once to verify it's real and to dedupe against receipts ingested any other way.",
+        "Records a new expense for a business — the write counterpart to manual entry in the app. Date, amount, and currency are required; leaving one out (or a non-USD currency) sends it to review instead of guessing. Call list_categories first to find the right categoryId by name — if omitted, it defaults to Uncategorized rather than being guessed. Optionally pass receiptDriveLink (a Drive share link, or a bare file id) to attach a receipt you've already looked at yourself. If this business has completed its Drive connection, the file is fetched once to verify it's real and dedupe it by content; if not, the link is validated by shape only (host + file id) and attached unverified — no byte-level confirmation, no auto-filled filename/size, dedup only by matching the same link again later.",
       inputSchema: {
         businessId: z.string().uuid(),
         merchant: z.string().min(1),
@@ -290,7 +290,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
     {
       title: "Attach a Drive receipt link to an expense",
       description:
-        "Links a Google Drive file (share link or bare file id) to an existing expense as its receipt. The file is fetched once from the business's connected Drive account to verify access and to dedupe against receipts ingested any other way.",
+        "Links a Google Drive file (share link or bare file id) to an existing expense as its receipt. If this business has completed its Drive connection, the file is fetched once to verify access and dedupe against receipts ingested any other way; if not, the link is validated by shape only (host + file id) and attached unverified, with no byte-level confirmation.",
       inputSchema: {
         businessId: z.string().uuid(),
         expenseId: z.string().uuid(),

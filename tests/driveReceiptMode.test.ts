@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }));
 import { resetDb } from "./helpers/db";
-import { createUserWithBusiness } from "./helpers/factories";
+import { createUserWithBusiness, seedDriveConnection } from "./helpers/factories";
 import { renderTextAsPdfBuffer, knoxDetailingReceiptLines } from "./helpers/fixtures";
 import { prisma } from "@/lib/prisma";
 import { FakeDriveClient } from "@/lib/drive/fakeDriveClient";
@@ -156,6 +156,7 @@ describe("MCP write tools", () => {
     __setDriveClientFactoryForTests(async () => fake);
     const inboxFolder = fake.seedFolder("Inbox");
     await setFolderMapping(business.id, "INBOX", inboxFolder);
+    await seedDriveConnection(business.id, "owner@gmail.com"); // exercises the VERIFIED (fetch-based) attach path
     const fileBuffer = await renderTextAsPdfBuffer(knoxDetailingReceiptLines({ total: "99.00" }));
     const fileId = fake.seedFile(inboxFolder, "ai-read-receipt.pdf", "application/pdf", fileBuffer);
 
@@ -178,6 +179,11 @@ describe("MCP write tools", () => {
     const receiptRow = await prisma.receipt.findFirstOrThrow({ where: { businessId: business.id } });
     expect(receiptRow.storageKey).toBeNull(); // reference mode by default
     expect(receiptRow.expenseId).toBe(created.expense.id);
+    // These only come from actually fetching the file (the verified path) —
+    // confirms this test exercises fetch-based attach, not the unverified
+    // fallback, now that both exist.
+    expect(receiptRow.mimeType).toBe("application/pdf");
+    expect(receiptRow.fileSizeBytes).toBe(fileBuffer.byteLength);
 
     // Attaching the SAME Drive link again (e.g. a retry) must not create a
     // second receipt row.
@@ -226,6 +232,7 @@ describe("MCP write tools", () => {
     __setDriveClientFactoryForTests(async () => fake);
     const backupFolder = fake.seedFolder("Backups");
     await setFolderMapping(business.id, "BACKUP", backupFolder); // any connected folder works for lookup
+    await seedDriveConnection(business.id, "owner@gmail.com"); // exercises the VERIFIED (fetch-based) attach path
     const fileId = fake.seedFile(backupFolder, "late-receipt.pdf", "application/pdf", Buffer.from("pdf bytes"));
 
     const authedUser: AuthedUser = { id: user.id, email: "mcpwrite3@example.com", name: "T" };
@@ -254,6 +261,9 @@ describe("MCP write tools", () => {
       include: { receipts: true },
     });
     expect(expenseWithReceipt.receipts).toHaveLength(1);
+    // Confirms the file was actually fetched (verified path), not just
+    // shape-validated.
+    expect(expenseWithReceipt.receipts[0].fileSizeBytes).toBe(Buffer.from("pdf bytes").byteLength);
   });
 
   it("rejects create_expense and attach_receipt_to_expense for a business the caller doesn't belong to", async () => {

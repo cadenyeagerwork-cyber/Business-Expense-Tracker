@@ -106,8 +106,17 @@ export function DriveSettingsPanel({ businessId }: { businessId: string }) {
     const res = await fetch(`/api/businesses/${businessId}/backups/run`, { method: "POST" });
     const body = await res.json().catch(() => ({}));
     setBusy(false);
-    setMessage(res.ok ? "Backup completed successfully." : body.error);
-    if (res.ok) refresh();
+    if (!res.ok) {
+      setMessage(body.error);
+    } else {
+      const skipped = body.snapshot?.skippedReceiptCount ?? 0;
+      setMessage(
+        skipped > 0
+          ? `Backup completed, but ${skipped} receipt file(s) could not be included — they're unverified Drive links with no fetchable copy. Their expense data is still backed up.`
+          : "Backup completed successfully."
+      );
+      refresh();
+    }
   }
 
   async function disconnect() {

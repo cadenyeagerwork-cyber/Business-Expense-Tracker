@@ -98,24 +98,38 @@ export async function runBackup(businessId: string, trigger: BackupTrigger, user
 
     const storage = await getStorageAdapter();
     let receiptsFolderId: string | null = null;
+    const skippedReceiptIds: string[] = [];
     for (const receiptMeta of exportData.receipts) {
+      const receiptRow = await prisma.receipt.findUniqueOrThrow({ where: { id: receiptMeta.id } });
+
+      // Reference-mode receipts have no stored copy — re-download straight
+      // from Drive so the snapshot still contains a real,
+      // independently-restorable file. But a receipt attached via an
+      // unverified Drive link (no Drive connection involved at all, or a
+      // file this business's connection genuinely can't reach) has no
+      // bytes available anywhere. Skip just that one file rather than
+      // failing the whole backup — its metadata (link, notes, amount,
+      // category) still round-trips through export.json either way.
+      let fileBuffer: Buffer | null = null;
+      if (receiptRow.storageKey) {
+        fileBuffer = await storage.getObject(receiptRow.storageKey);
+      } else if (receiptRow.driveFileId) {
+        try {
+          const fetched = await client.downloadFile(receiptRow.driveFileId);
+          fileBuffer = fetched.buffer;
+        } catch {
+          skippedReceiptIds.push(receiptRow.id);
+          continue;
+        }
+      } else {
+        skippedReceiptIds.push(receiptRow.id);
+        continue;
+      }
+
       if (!receiptsFolderId) {
         const receiptsFolder = await client.createFolder("receipts", snapshotFolder.id);
         receiptsFolderId = receiptsFolder.id;
       }
-      const receiptRow = await prisma.receipt.findUniqueOrThrow({ where: { id: receiptMeta.id } });
-      // Reference-mode receipts (DRIVE_RECEIPT_MODE=reference) have no
-      // stored copy — re-download straight from Drive so the backup
-      // snapshot still contains a real, independently-restorable file.
-      const fileBuffer = receiptRow.storageKey
-        ? await storage.getObject(receiptRow.storageKey)
-        : await (async () => {
-            if (!receiptRow.driveFileId) {
-              throw new Error(`Receipt ${receiptRow.id} has neither a stored copy nor a Drive file id`);
-            }
-            const fetched = await client.downloadFile(receiptRow.driveFileId);
-            return fetched.buffer;
-          })();
       await uploadAndVerify(
         "RECEIPT",
         `receipts/${receiptMeta.backupFilename}`,
@@ -179,7 +193,11 @@ export async function runBackup(businessId: string, trigger: BackupTrigger, user
       }),
     ]);
 
-    return prisma.backupSnapshot.findUniqueOrThrow({ where: { id: snapshot.id }, include: { files: true } });
+    const completed = await prisma.backupSnapshot.findUniqueOrThrow({
+      where: { id: snapshot.id },
+      include: { files: true },
+    });
+    return { ...completed, skippedReceiptCount: skippedReceiptIds.length };
   } catch (err) {
     await prisma.backupSnapshot.update({
       where: { id: snapshot.id },

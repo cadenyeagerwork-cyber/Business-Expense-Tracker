@@ -167,10 +167,19 @@ export async function confirmRestore(restoreJobId: string, userId: string) {
     // transaction (storage isn't transactional). If the DB transaction
     // below fails, these become harmless orphans under a business id that
     // was never committed — a maintenance sweep can reclaim them later.
+    //
+    // A receipt with no corresponding zip entry is expected, not
+    // corruption: it was an unverified-Drive-link receipt (or otherwise
+    // unfetchable at backup time) that the backup deliberately skipped
+    // including as a file. The manifest checksum validation in
+    // previewRestoreFromZip already rejects the restore if a file the
+    // manifest actually CLAIMS to include is missing or altered, so by
+    // this point a missing entry here only ever means "never backed up as
+    // a file" — restore it as a metadata-only receipt (no storageKey).
     const receiptStorageKeys = new Map<string, string>();
     for (const r of exportData.receipts) {
       const entry = zip.file(`receipts/${r.backupFilename}`);
-      if (!entry) throw new Error(`Receipt file missing from snapshot: ${r.backupFilename}`);
+      if (!entry) continue;
       const bytes = await entry.async("nodebuffer");
       const ext = r.originalFilename.includes(".") ? r.originalFilename.slice(r.originalFilename.lastIndexOf(".")) : "";
       const newReceiptId = receiptIdMap.get(r.id)!;
@@ -229,7 +238,7 @@ export async function confirmRestore(restoreJobId: string, userId: string) {
             data: exportData.receipts.map((r) => ({
               id: receiptIdMap.get(r.id)!,
               businessId: newBusinessId,
-              storageKey: receiptStorageKeys.get(r.id)!,
+              storageKey: receiptStorageKeys.get(r.id) ?? null,
               originalFilename: r.originalFilename,
               mimeType: r.mimeType,
               fileSizeBytes: r.fileSizeBytes,
