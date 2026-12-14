@@ -347,6 +347,9 @@ Read tools:
 - `list_categories` — a business's categories (id, name, system/custom, CPA-attention flag) —
   call this before `create_expense`/`update_expense` to resolve a `categoryId` by name; there's
   no other way to look one up, and leaving it out just defaults to Uncategorized
+- `get_drive_status` — whether a business has completed Drive OAuth, and which folders (inbox,
+  backup) are configured. Call this before relying on the verified attach path below: a
+  connection existing is not enough on its own (see the note right after it).
 - `list_expenses` — expenses for a business, with date/category/status/text-search filters
 - `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
   must match that business's already-configured inbox folder (verified, never trusted blindly)
@@ -377,9 +380,18 @@ caller or the file's owner does:
 - **Verified** (business has a Drive connection): the file is fetched once through that
   connection, to confirm it's real, read its bytes for dedup against receipts ingested any other
   way, and (per `DRIVE_RECEIPT_MODE` from §2) optionally store a copy. If the fetch fails — most
-  often because the file was never created by, or explicitly selected through the Picker into, a
-  folder this app's Drive connection can see (the `drive.file` scope limitation from §4) — the
-  tool call fails with an error saying so, rather than silently degrading.
+  often because the file isn't inside a folder this app's Drive connection was granted access to
+  — the tool call fails with an error saying so, rather than silently degrading.
+
+  **A completed connection does not mean every file the connected account owns is reachable.**
+  Under the `drive.file` scope (§4), the app can only read files it created itself, files
+  explicitly handed to it through the Google Picker, and files living inside a folder that was
+  itself granted that way — the business's configured inbox or backup folder, not just any
+  folder of the same name. Copying a receipt into some other folder in the same Drive account,
+  even one named for this business, does **not** make it reachable. Call `get_drive_status`
+  first to see which folders are actually configured, and put (or move — a Drive *move* keeps
+  the file id, so an existing link still resolves; a "make a copy" creates a new id and needs a
+  new link) the file into one of them before attaching.
 - **Unverified** (business has no Drive connection at all): the link is accepted on parsing
   alone — hostname must be `drive.google.com`/`docs.google.com` (or a bare file id), and a file
   id must be extractable — with **no network call to Drive whatsoever**. The receipt is stored
@@ -458,6 +470,9 @@ no live Google Drive or OCR credentials:
 - Drive connections are fully isolated per business (even across two businesses the same user
   owns): disconnecting one never touches another business's connection or folder mappings, and
   only an OWNER can disconnect or start a new connection (`tests/driveConnectionPerBusiness.test.ts`)
+- MCP `get_drive_status` reports connection state and configured folders accurately (including
+  the disconnected/no-folders case) and is membership-gated
+  (`tests/driveConnectionPerBusiness.test.ts`)
 - Unverified Drive links (no Drive connection on the business): link parsing accepts Google
   hosts/bare ids and rejects everything else, attaching one makes zero network calls, the same
   link attached twice still dedupes, attaching automatically upgrades to the verified fetch-based

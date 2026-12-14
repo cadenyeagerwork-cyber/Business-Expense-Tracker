@@ -8,6 +8,7 @@ import { startDriveImport } from "@/server/driveImportService";
 import { getImportBatchStatus, listReviewItems } from "@/server/importBatchService";
 import { getDashboardTotals, createExpense, updateExpense, listExpenses } from "@/server/expenseService";
 import { attachDriveReceiptLink } from "@/server/receiptLinkService";
+import { getFolderMappings } from "@/server/driveFolderService";
 
 function jsonResult(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] };
@@ -63,6 +64,36 @@ export function buildMcpServer(user: AuthedUser): McpServer {
             name: c.name,
             isSystem: c.isSystem,
             cpaAttentionFlag: c.cpaAttentionFlag,
+          })),
+        });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_drive_status",
+    {
+      title: "Check a business's Google Drive connection",
+      description:
+        "Reports whether a business has completed Drive OAuth, and which folders (inbox/backup) are configured. A completed connection gives attach_receipt_to_expense/create_expense's receiptDriveLink the verified fetch path (see their descriptions) — but even then, only files the app created, that were explicitly picked via this app's own Google Picker, or that live inside one of the configured folders below, are actually reachable. A file sitting in any other Drive folder — including one named for this business — will fail verification even though the connected account owns it; move or copy it into one of the folders listed here first.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+      },
+    },
+    async ({ businessId }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const connection = await prisma.driveConnection.findUnique({ where: { businessId } });
+        const mappings = await getFolderMappings(businessId);
+        return jsonResult({
+          connected: Boolean(connection),
+          googleAccountEmail: connection?.googleAccountEmail ?? null,
+          folders: mappings.map((m) => ({
+            kind: m.kind,
+            driveFolderId: m.driveFolderId,
+            driveFolderName: m.driveFolderName,
           })),
         });
       } catch (err) {

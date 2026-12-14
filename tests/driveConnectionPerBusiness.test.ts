@@ -4,6 +4,13 @@ import { resetDb } from "./helpers/db";
 import { createUserWithBusiness, addMember, seedDriveConnection } from "./helpers/factories";
 import { prisma } from "@/lib/prisma";
 import { NextRequest } from "next/server";
+import { buildMcpServer } from "@/server/mcpServer";
+import type { AuthedUser } from "@/lib/authz";
+
+type RegisteredTool = { handler: (args: Record<string, unknown>) => Promise<{ content: { text: string }[]; isError?: boolean }> };
+function getTool(server: ReturnType<typeof buildMcpServer>, name: string) {
+  return (server as unknown as { _registeredTools: Record<string, RegisteredTool> })._registeredTools[name];
+}
 
 beforeEach(async () => {
   await resetDb();
@@ -104,6 +111,30 @@ describe("Drive connection is per-business, not per-user", () => {
     const res = await GET(req, { params: Promise.resolve({ businessId: business.id }) });
 
     expect(res.status).toBe(403);
+  });
+
+  it("get_drive_status reports the connection and configured folders an MCP caller must actually use, and is membership-gated", async () => {
+    const { user, business } = await createUserWithBusiness("perbiz7@example.com", "Business A");
+    const { user: otherUser } = await createUserWithBusiness("perbiz7other@example.com", "Business Other");
+
+    const server = buildMcpServer({ id: user.id, email: "perbiz7@example.com", name: "T" } as AuthedUser);
+    const disconnected = await getTool(server, "get_drive_status").handler({ businessId: business.id });
+    expect(JSON.parse(disconnected.content[0].text)).toEqual({ connected: false, googleAccountEmail: null, folders: [] });
+
+    await seedDriveConnection(business.id, "account-a@gmail.com");
+    await prisma.driveFolderMapping.create({
+      data: { businessId: business.id, kind: "INBOX", driveFolderId: "folder-a", driveFolderName: "A Inbox" },
+    });
+
+    const connected = await getTool(server, "get_drive_status").handler({ businessId: business.id });
+    const body = JSON.parse(connected.content[0].text);
+    expect(body.connected).toBe(true);
+    expect(body.googleAccountEmail).toBe("account-a@gmail.com");
+    expect(body.folders).toEqual([{ kind: "INBOX", driveFolderId: "folder-a", driveFolderName: "A Inbox" }]);
+
+    const otherServer = buildMcpServer({ id: otherUser.id, email: "perbiz7other@example.com", name: "O" } as AuthedUser);
+    const denied = await getTool(otherServer, "get_drive_status").handler({ businessId: business.id });
+    expect(denied.isError).toBe(true);
   });
 
   it("the OAuth start route requires a businessId and OWNER membership on it", async () => {
