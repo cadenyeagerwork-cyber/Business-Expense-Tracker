@@ -9,7 +9,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
   const { businesses, activeBusiness } = await requirePageBusinessContext();
 
   const [expense, categories] = await Promise.all([
-    prisma.expense.findFirst({ where: { id, businessId: activeBusiness.id } }),
+    prisma.expense.findFirst({ where: { id, businessId: activeBusiness.id }, include: { receipts: true } }),
     prisma.category.findMany({ where: { businessId: activeBusiness.id }, orderBy: { sortOrder: "asc" } }),
   ]);
 
@@ -31,6 +31,7 @@ export default async function EditExpensePage({ params }: { params: Promise<{ id
             currency: expense.currency,
             categoryId: expense.categoryId,
             notes: expense.notes,
+            receipts: expense.receipts.map((r) => ({ id: r.id, originalFilename: r.originalFilename })),
           }}
         />
       </main>

@@ -243,6 +243,18 @@ identically:
 All receipt text and filenames are treated as untrusted: they only ever flow through the
 regexes above into typed fields, never into a shell command, SQL string, or raw HTML.
 
+### Attaching a receipt by pasting a Drive link
+
+Besides direct upload and the Drive inbox import above, both the **Add expense** and **Edit
+expense** pages have a "Receipt — Google Drive link" field for a receipt that's already sitting
+in Drive, without re-uploading or re-running an import. It goes through the exact same
+`attachDriveReceiptLink` function as the MCP tools (§7) — same verified/unverified duality,
+same dedup rules. On **Edit expense** it attaches immediately (its own endpoint,
+`POST .../expenses/:id/receipt-link`); on **Add expense** it attaches right after the expense
+is created, as part of the same save. Once attached, the receipt shows up next to the expense
+with the same in-app preview modal (iframe on Drive's `/preview` embed) direct uploads and
+Drive-imported receipts use.
+
 ## 5. Backups and restore
 
 **Back up now**, from the Drive & Backups settings page, or automatically on the schedule you
@@ -479,6 +491,10 @@ no live Google Drive or OCR credentials:
   path once a connection exists, and a business with no fetchable receipt bytes still backs up
   (with `skippedReceiptCount`) and restores (metadata-only, no stored copy)
   (`tests/unverifiedDriveLinks.test.ts`)
+- The web app's own "paste a Drive link" field (Add/Edit expense) attaches unverified without a
+  connection, switches to the verified fetch path once one exists, the attached receipt's
+  download route resolves to a working preview URL, and it's membership-gated like every other
+  business-scoped route (`tests/webReceiptLinkAttach.test.ts`)
 
 ### Live checks that still need real credentials
 

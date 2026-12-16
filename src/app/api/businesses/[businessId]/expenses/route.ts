@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withErrorHandling } from "@/lib/http";
 import { requireBusinessContext } from "@/server/routeContext";
 import { createExpense, listExpenses, suggestCategoryForMerchant } from "@/server/expenseService";
+import { attachDriveReceiptLink } from "@/server/receiptLinkService";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ businessId: string }> }) {
   return withErrorHandling(async () => {
@@ -29,6 +30,7 @@ const createSchema = z.object({
   currency: z.string().default("USD"),
   categoryId: z.string().uuid().nullable().optional(),
   notes: z.string().nullable().optional(),
+  receiptDriveLink: z.string().optional(),
 });
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ businessId: string }> }) {
@@ -51,6 +53,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ bus
       categoryId,
       notes: body.notes ?? null,
     });
+
+    if (body.receiptDriveLink) {
+      await attachDriveReceiptLink(businessId, expense.id, body.receiptDriveLink);
+    }
 
     return NextResponse.json({ expense }, { status: 201 });
   });
