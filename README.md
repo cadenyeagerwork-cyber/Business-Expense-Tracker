@@ -378,8 +378,13 @@ Write tools:
   it would be from an edit in the app.
 - `attach_receipt_to_expense` — links a Drive file (link or bare id) to an expense that already
   exists, for attaching a receipt you find after the fact.
+- `delete_expense` — permanently deletes an expense (e.g. a duplicate found while reconciling
+  receipts). Requires `expectedMerchant`/`expectedAmount` matching the expense's current values
+  exactly (as `list_expenses` reports them) — the call is refused, nothing deleted, if they don't
+  match, so a wrong or hallucinated `expenseId` can't silently delete the wrong row. A receipt
+  that was attached to the deleted expense is **not** itself deleted, only unlinked.
 
-All three go through `src/server/expenseService.ts`/`src/server/receiptLinkService.ts` — the
+All four go through `src/server/expenseService.ts`/`src/server/receiptLinkService.ts` — the
 exact same functions the web app's manual-entry and receipt flows use — so there's exactly one
 place currency-routing, category validation, and dedup rules live, not a second copy for MCP.
 

@@ -6,7 +6,7 @@ import { listBusinessesForUser } from "@/server/businessService";
 import { prisma } from "@/lib/prisma";
 import { startDriveImport } from "@/server/driveImportService";
 import { getImportBatchStatus, listReviewItems } from "@/server/importBatchService";
-import { getDashboardTotals, createExpense, updateExpense, listExpenses } from "@/server/expenseService";
+import { getDashboardTotals, createExpense, updateExpense, deleteExpense, listExpenses } from "@/server/expenseService";
 import { attachDriveReceiptLink } from "@/server/receiptLinkService";
 import { getFolderMappings } from "@/server/driveFolderService";
 
@@ -310,6 +310,38 @@ export function buildMcpServer(user: AuthedUser): McpServer {
         await requireMembership(user.id, businessId);
         const expense = await updateExpense(businessId, expenseId, fields);
         return jsonResult({ expense: { id: expense.id, status: expense.status, reviewReason: expense.reviewReason } });
+      } catch (err) {
+        return errorResult(err instanceof Error ? err.message : "Unknown error");
+      }
+    }
+  );
+
+  server.registerTool(
+    "delete_expense",
+    {
+      title: "Delete an expense",
+      description:
+        "Permanently deletes an expense — e.g. a duplicate you found while reconciling receipts. This cannot be undone. Any receipt that was attached to it is NOT deleted, just unlinked (the receipt row still exists and can be attached elsewhere). To guard against deleting the wrong expense by a mistaken or hallucinated id, you must pass expectedMerchant and expectedAmount matching that expense's current merchant and amount exactly as list_expenses reports them (amount as its decimal string, e.g. \"435\" not \"435.00\") — the call is refused, with nothing deleted, if they don't match.",
+      inputSchema: {
+        businessId: z.string().uuid(),
+        expenseId: z.string().uuid(),
+        expectedMerchant: z.string().min(1),
+        expectedAmount: z.string().min(1),
+      },
+    },
+    async ({ businessId, expenseId, expectedMerchant, expectedAmount }) => {
+      try {
+        await requireMembership(user.id, businessId);
+        const expense = await prisma.expense.findFirst({ where: { id: expenseId, businessId } });
+        if (!expense) return errorResult("Expense not found");
+        const actualAmount = expense.amount?.toString() ?? null;
+        if (expense.merchant !== expectedMerchant || actualAmount !== expectedAmount) {
+          return errorResult(
+            `expectedMerchant/expectedAmount did not match this expense (actual: merchant=${JSON.stringify(expense.merchant)}, amount=${JSON.stringify(actualAmount)}) — refusing to delete. Re-check with list_expenses and retry with the exact values.`
+          );
+        }
+        await deleteExpense(businessId, expenseId);
+        return jsonResult({ deleted: true, expenseId });
       } catch (err) {
         return errorResult(err instanceof Error ? err.message : "Unknown error");
       }

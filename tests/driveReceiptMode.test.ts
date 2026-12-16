@@ -280,4 +280,74 @@ describe("MCP write tools", () => {
     });
     expect(result.isError).toBe(true);
   });
+
+  it("delete_expense removes a duplicate only when expectedMerchant/expectedAmount match, and is membership-gated", async () => {
+    const { user, business } = await createUserWithBusiness("mcpdel1@example.com", "Business D");
+    const server = buildMcpServer({ id: user.id, email: "mcpdel1@example.com", name: "T" });
+
+    const createResult = await getTool(server, "create_expense").handler({
+      businessId: business.id,
+      merchant: "Mlily",
+      transactionDate: "2026-01-01",
+      amount: "435.00",
+      currency: "USD",
+    });
+    const created = JSON.parse(createResult.content[0].text);
+
+    const wrongAmount = await getTool(server, "delete_expense").handler({
+      businessId: business.id,
+      expenseId: created.expense.id,
+      expectedMerchant: "Mlily",
+      expectedAmount: "999",
+    });
+    expect(wrongAmount.isError).toBe(true);
+    expect(await prisma.expense.findUnique({ where: { id: created.expense.id } })).not.toBeNull();
+
+    const { user: otherUser } = await createUserWithBusiness("mcpdel2@example.com", "Other Business");
+    const otherServer = buildMcpServer({ id: otherUser.id, email: "mcpdel2@example.com", name: "O" });
+    const deniedResult = await getTool(otherServer, "delete_expense").handler({
+      businessId: business.id,
+      expenseId: created.expense.id,
+      expectedMerchant: "Mlily",
+      expectedAmount: "435",
+    });
+    expect(deniedResult.isError).toBe(true);
+    expect(await prisma.expense.findUnique({ where: { id: created.expense.id } })).not.toBeNull();
+
+    const deleteResult = await getTool(server, "delete_expense").handler({
+      businessId: business.id,
+      expenseId: created.expense.id,
+      expectedMerchant: "Mlily",
+      expectedAmount: "435",
+    });
+    expect(deleteResult.isError).toBeFalsy();
+    expect(JSON.parse(deleteResult.content[0].text)).toEqual({ deleted: true, expenseId: created.expense.id });
+    expect(await prisma.expense.findUnique({ where: { id: created.expense.id } })).toBeNull();
+  });
+
+  it("delete_expense unlinks (rather than deletes) a receipt that was attached to the deleted expense", async () => {
+    const { user, business } = await createUserWithBusiness("mcpdel3@example.com", "Business E");
+    const server = buildMcpServer({ id: user.id, email: "mcpdel3@example.com", name: "T" });
+
+    const createResult = await getTool(server, "create_expense").handler({
+      businessId: business.id,
+      merchant: "Mlily",
+      transactionDate: "2026-01-01",
+      amount: "250.00",
+      currency: "USD",
+      receiptDriveLink: "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view",
+    });
+    const created = JSON.parse(createResult.content[0].text);
+    const receiptId = created.receipt.id;
+
+    await getTool(server, "delete_expense").handler({
+      businessId: business.id,
+      expenseId: created.expense.id,
+      expectedMerchant: "Mlily",
+      expectedAmount: "250",
+    });
+
+    const receipt = await prisma.receipt.findUniqueOrThrow({ where: { id: receiptId } });
+    expect(receipt.expenseId).toBeNull();
+  });
 });
