@@ -211,7 +211,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
     "list_expenses",
     {
       title: "List expenses",
-      description: "Lists expenses for a business, optionally filtered by date range, category, status, or a text search over merchant/notes — useful for checking what's already recorded before adding a new one.",
+      description: "Lists expenses for a business, optionally filtered by date range, category, status, reconciled state, or a text search over merchant/notes — useful for checking what's already recorded before adding a new one.",
       inputSchema: {
         businessId: z.string().uuid(),
         search: z.string().optional(),
@@ -219,6 +219,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
         dateTo: z.string().optional(),
         categoryId: z.string().uuid().optional(),
         status: z.enum(["POSTED", "PENDING_REVIEW"]).optional(),
+        reconciled: z.boolean().optional(),
       },
     },
     async ({ businessId, ...filters }) => {
@@ -237,6 +238,7 @@ export function buildMcpServer(user: AuthedUser): McpServer {
             status: e.status,
             reviewReason: e.reviewReason,
             receiptCount: e.receipts.length,
+            reconciled: e.reconciled,
           })),
         });
       } catch (err) {

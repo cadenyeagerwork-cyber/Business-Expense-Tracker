@@ -151,6 +151,8 @@ model Expense {
   notes           String?
   status          ExpenseStatus @default(POSTED)
   reviewReason    ReviewReason?
+  reconciled      Boolean       @default(false)
+  reconciledAt    DateTime?
   createdByUserId String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
@@ -164,6 +166,7 @@ model Expense {
   @@index([businessId, transactionDate])
   @@index([businessId, status])
   @@index([businessId, categoryId])
+  @@index([businessId, reconciled])
 }
 
 // ---------- Receipts & Object Storage ----------

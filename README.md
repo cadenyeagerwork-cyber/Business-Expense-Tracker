@@ -346,6 +346,16 @@ includes the business name, reporting period, grand total, category totals, the 
 ledger with receipt counts, and a separate "needs review" section — with repeating column
 headers and page numbers on every page (`src/server/pdf/taxReportPdf.ts`).
 
+### Reconciling against a bank statement
+
+**Reconcile** in the nav → pick the date range your bank statement covers → check off each
+expense as you confirm it against the statement. Each checkbox saves immediately
+(`PATCH .../expenses/:id/reconcile`) and only ever touches `Expense.reconciled`/`reconciledAt` —
+it never recomputes status or review reason, so reconciling can't accidentally un-post an
+expense or change its category. Unchecking clears `reconciledAt`. The main **Expenses** list
+shows a Reconciled column for the same flag, and its filters (and `list_expenses` over MCP)
+accept `reconciled=true|false` alongside the existing date/category/status/search filters.
+
 ## 7. MCP connector
 
 `src/app/api/mcp/route.ts` exposes a stateless Streamable HTTP MCP endpoint at `/api/mcp`,
@@ -362,7 +372,8 @@ Read tools:
 - `get_drive_status` — whether a business has completed Drive OAuth, and which folders (inbox,
   backup) are configured. Call this before relying on the verified attach path below: a
   connection existing is not enough on its own (see the note right after it).
-- `list_expenses` — expenses for a business, with date/category/status/text-search filters
+- `list_expenses` — expenses for a business, with date/category/status/reconciled/text-search
+  filters
 - `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
   must match that business's already-configured inbox folder (verified, never trusted blindly)
 - `get_import_status` — counts and per-item detail for an import batch
@@ -500,6 +511,10 @@ no live Google Drive or OCR credentials:
   connection, switches to the verified fetch path once one exists, the attached receipt's
   download route resolves to a working preview URL, and it's membership-gated like every other
   business-scoped route (`tests/webReceiptLinkAttach.test.ts`)
+- Reconciling an expense stamps/clears `reconciledAt` correctly, is membership-gated (403) and
+  business-scoped (404 for the wrong business's expense id), and the expenses list endpoint's
+  date-range and `reconciled` filters work together, the way the Reconcile page relies on
+  (`tests/reconciliation.test.ts`)
 
 ### Live checks that still need real credentials
 

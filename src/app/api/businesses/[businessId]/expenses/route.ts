@@ -11,12 +11,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ busi
     await requireBusinessContext(businessId);
 
     const sp = req.nextUrl.searchParams;
+    const reconciledParam = sp.get("reconciled");
     const expenses = await listExpenses(businessId, {
       search: sp.get("search") ?? undefined,
       dateFrom: sp.get("dateFrom") ?? undefined,
       dateTo: sp.get("dateTo") ?? undefined,
       categoryId: sp.get("categoryId") ?? undefined,
       status: (sp.get("status") as "POSTED" | "PENDING_REVIEW" | null) ?? undefined,
+      reconciled: reconciledParam === null ? undefined : reconciledParam === "true",
     });
 
     return NextResponse.json({ expenses });

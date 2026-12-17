@@ -10,6 +10,7 @@ export function AppNav({ businesses, activeId }: { businesses: BusinessOption[];
       {activeId && <BusinessSwitcher businesses={businesses} activeId={activeId} />}
       <Link href="/dashboard">Dashboard</Link>
       <Link href="/expenses">Expenses</Link>
+      <Link href="/reconcile">Reconcile</Link>
       <Link href="/receipts/upload">Upload Receipts</Link>
       <Link href="/review">Review</Link>
       <Link href="/settings/categories">Categories</Link>

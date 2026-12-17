@@ -78,6 +78,7 @@ export default async function ExpensesPage({
               <th>Amount</th>
               <th>Category</th>
               <th>Status</th>
+              <th>Reconciled</th>
               <th>Receipts</th>
               <th></th>
             </tr>
@@ -100,6 +101,7 @@ export default async function ExpensesPage({
                     <span className="badge warn">{e.reviewReason ?? "Needs review"}</span>
                   )}
                 </td>
+                <td>{e.reconciled ? <span className="badge ok">✓</span> : <span className="muted">—</span>}</td>
                 <td>
                   {e.receipts.map((r) => (
                     <ReceiptLinkButton key={r.id} businessId={activeBusiness.id} receiptId={r.id} label={r.originalFilename} />
@@ -112,7 +114,7 @@ export default async function ExpensesPage({
             ))}
             {expenses.length === 0 && (
               <tr>
-                <td colSpan={7} className="muted">
+                <td colSpan={8} className="muted">
                   No expenses match these filters.
                 </td>
               </tr>
