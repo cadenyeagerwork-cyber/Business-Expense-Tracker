@@ -356,6 +356,26 @@ expense or change its category. Unchecking clears `reconciledAt`. The main **Exp
 shows a Reconciled column for the same flag, and its filters (and `list_expenses` over MCP)
 accept `reconciled=true|false` alongside the existing date/category/status/search filters.
 
+By default the Reconcile page only shows expenses that **aren't** reconciled yet — a "Show
+already-reconciled too" checkbox reveals the rest if you need to double back. Checking a box
+removes that row from the default view immediately, so a long reconciliation pass visibly
+shrinks down to what's left, rather than just greying rows out.
+
+**Reconciliation sessions** let you name which account a batch of checkmarks came from. Start
+one (`POST .../reconciliation-sessions` with an `accountName`, e.g. "Chase ...0745") from the
+dropdown at the top of the Reconcile page, or pick an existing one to keep adding to it. While a
+session is selected, every checkbox you tick sends that session's id along, which stamps
+`Expense.reconciledSessionId` — so later you (or an MCP client, via `list_expenses` with
+`reconciledSessionId=...`) can see exactly which expenses were matched under which account.
+`ReconciliationSession` only records `businessId`/`accountName`/who started it/when — it has no
+notion of "closed," since the whole point is that you can resume one across multiple visits.
+Because the default view already hides anything with `reconciled: true` regardless of which
+session set it, starting a **new** session (a different account, or just a fresh pass) naturally
+only ever shows what nobody has reconciled yet — nothing special has to carry over between
+sessions for that to be true. Unchecking an expense always clears `reconciledSessionId`, even if
+you're not currently in the session that originally reconciled it, so it never stays attributed
+to a session it's no longer marked reconciled under.
+
 ## 7. MCP connector
 
 `src/app/api/mcp/route.ts` exposes a stateless Streamable HTTP MCP endpoint at `/api/mcp`,
@@ -372,8 +392,8 @@ Read tools:
 - `get_drive_status` — whether a business has completed Drive OAuth, and which folders (inbox,
   backup) are configured. Call this before relying on the verified attach path below: a
   connection existing is not enough on its own (see the note right after it).
-- `list_expenses` — expenses for a business, with date/category/status/reconciled/text-search
-  filters
+- `list_expenses` — expenses for a business, with date/category/status/reconciled/
+  reconciliation-session/text-search filters
 - `start_drive_import` — starts a Drive inbox import for a business; if `folderId` is passed it
   must match that business's already-configured inbox folder (verified, never trusted blindly)
 - `get_import_status` — counts and per-item detail for an import batch
@@ -515,6 +535,11 @@ no live Google Drive or OCR credentials:
   business-scoped (404 for the wrong business's expense id), and the expenses list endpoint's
   date-range and `reconciled` filters work together, the way the Reconcile page relies on
   (`tests/reconciliation.test.ts`)
+- Reconciliation sessions: creating one and checking an expense off under it stamps
+  `reconciledSessionId` (and the session's own reconciled count), unchecking clears that link
+  even outside the original session, a session id from a different business is rejected without
+  touching the expense, and a fresh session's default (`reconciled=false`) view correctly
+  excludes what a prior session already reconciled (`tests/reconciliation.test.ts`)
 
 ### Live checks that still need real credentials
 

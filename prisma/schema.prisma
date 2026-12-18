@@ -17,14 +17,15 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  memberships    Membership[]
-  connectedDriveConnections DriveConnection[] @relation("DriveConnectionConnectedBy")
-  mcpApiKeys     McpApiKey[]
-  uploadedReceipts Receipt[] @relation("ReceiptUploadedBy")
-  createdExpenses  Expense[] @relation("ExpenseCreatedBy")
-  importBatches  ImportBatch[] @relation("ImportBatchTriggeredBy")
-  backupSnapshots BackupSnapshot[] @relation("BackupTriggeredBy")
-  restoreJobs    RestoreJob[]
+  memberships               Membership[]
+  connectedDriveConnections DriveConnection[]       @relation("DriveConnectionConnectedBy")
+  mcpApiKeys                McpApiKey[]
+  uploadedReceipts          Receipt[]               @relation("ReceiptUploadedBy")
+  createdExpenses           Expense[]               @relation("ExpenseCreatedBy")
+  importBatches             ImportBatch[]           @relation("ImportBatchTriggeredBy")
+  backupSnapshots           BackupSnapshot[]        @relation("BackupTriggeredBy")
+  restoreJobs               RestoreJob[]
+  reconciliationSessions    ReconciliationSession[] @relation("ReconciliationSessionCreatedBy")
 }
 
 enum MembershipRole {
@@ -58,32 +59,33 @@ enum BackupFrequency {
 }
 
 model Business {
-  id              String          @id @default(uuid())
+  id              String         @id @default(uuid())
   name            String
-  status          BusinessStatus  @default(ACTIVE)
-  defaultCurrency String          @default("USD")
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  status          BusinessStatus @default(ACTIVE)
+  defaultCurrency String         @default("USD")
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   // Scheduled backup settings
-  backupScheduleEnabled   Boolean          @default(false)
-  backupScheduleFrequency BackupFrequency  @default(WEEKLY)
-  backupScheduleHourUtc   Int              @default(9)
+  backupScheduleEnabled   Boolean         @default(false)
+  backupScheduleFrequency BackupFrequency @default(WEEKLY)
+  backupScheduleHourUtc   Int             @default(9)
   backupNextRunAt         DateTime?
   backupLastRunAt         DateTime?
 
   // Set when this business was created by a restore, and the restore job that produced it
   restoredFromRestoreJobId String?
 
-  memberships          Membership[]
-  categories           Category[]
-  expenses             Expense[]
-  receipts              Receipt[]
-  driveConnection       DriveConnection?
-  driveFolderMappings   DriveFolderMapping[]
-  importBatches         ImportBatch[]
-  backupSnapshots       BackupSnapshot[]
-  merchantCategoryRules MerchantCategoryRule[]
+  memberships            Membership[]
+  categories             Category[]
+  expenses               Expense[]
+  receipts               Receipt[]
+  driveConnection        DriveConnection?
+  driveFolderMappings    DriveFolderMapping[]
+  importBatches          ImportBatch[]
+  backupSnapshots        BackupSnapshot[]
+  merchantCategoryRules  MerchantCategoryRule[]
+  reconciliationSessions ReconciliationSession[]
 }
 
 // ---------- Categories ----------
@@ -98,8 +100,8 @@ model Category {
   sortOrder        Int      @default(0)
   createdAt        DateTime @default(now())
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  expenses Expense[]
+  business      Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  expenses      Expense[]
   merchantRules MerchantCategoryRule[]
 
   @@unique([businessId, key])
@@ -111,7 +113,7 @@ model MerchantCategoryRule {
   businessId         String
   merchantNormalized String
   categoryId         String
-  confirmedCount      Int      @default(1)
+  confirmedCount     Int      @default(1)
   lastUsedAt         DateTime @default(now())
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -141,32 +143,54 @@ enum ReviewReason {
 }
 
 model Expense {
-  id              String        @id @default(uuid())
-  businessId      String
-  merchant        String?
-  transactionDate DateTime?     @db.Date
-  amount          Decimal?      @db.Decimal(14, 2)
-  currency        String        @default("USD")
-  categoryId      String?
-  notes           String?
-  status          ExpenseStatus @default(POSTED)
-  reviewReason    ReviewReason?
-  reconciled      Boolean       @default(false)
-  reconciledAt    DateTime?
-  createdByUserId String?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  id                  String        @id @default(uuid())
+  businessId          String
+  merchant            String?
+  transactionDate     DateTime?     @db.Date
+  amount              Decimal?      @db.Decimal(14, 2)
+  currency            String        @default("USD")
+  categoryId          String?
+  notes               String?
+  status              ExpenseStatus @default(POSTED)
+  reviewReason        ReviewReason?
+  reconciled          Boolean       @default(false)
+  reconciledAt        DateTime?
+  reconciledSessionId String?
+  createdByUserId     String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
 
-  business  Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  category  Category?  @relation(fields: [categoryId], references: [id])
-  createdBy User?      @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
-  receipts  Receipt[]
-  importItems ImportItem[]
+  business          Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category          Category?              @relation(fields: [categoryId], references: [id])
+  createdBy         User?                  @relation("ExpenseCreatedBy", fields: [createdByUserId], references: [id])
+  reconciledSession ReconciliationSession? @relation(fields: [reconciledSessionId], references: [id])
+  receipts          Receipt[]
+  importItems       ImportItem[]
 
   @@index([businessId, transactionDate])
   @@index([businessId, status])
   @@index([businessId, categoryId])
   @@index([businessId, reconciled])
+  @@index([reconciledSessionId])
+}
+
+/// A named, open-ended "pass" at reconciling expenses against one bank/card
+/// statement (e.g. "Chase ...0745, Dec statement"). Expenses checked off
+/// while a session is active record which one did it, so the next session
+/// naturally only sees what's still unreconciled (Expense.reconciled stays
+/// the simple filterable flag; this just attributes who/what matched it).
+model ReconciliationSession {
+  id              String   @id @default(uuid())
+  businessId      String
+  accountName     String
+  createdByUserId String?
+  createdAt       DateTime @default(now())
+
+  business  Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("ReconciliationSessionCreatedBy", fields: [createdByUserId], references: [id])
+  expenses  Expense[]
+
+  @@index([businessId, createdAt])
 }
 
 // ---------- Receipts & Object Storage ----------
@@ -203,9 +227,9 @@ model Receipt {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  uploadedBy User?    @relation("ReceiptUploadedBy", fields: [uploadedByUserId], references: [id])
-  expense    Expense? @relation(fields: [expenseId], references: [id])
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  uploadedBy  User?        @relation("ReceiptUploadedBy", fields: [uploadedByUserId], references: [id])
+  expense     Expense?     @relation(fields: [expenseId], references: [id])
   importItems ImportItem[]
 
   @@index([businessId, contentHash])
@@ -223,39 +247,39 @@ enum ImportItemStatus {
 }
 
 model ImportBatch {
-  id              String        @id @default(uuid())
-  businessId      String
-  source          ReceiptSource
+  id                String        @id @default(uuid())
+  businessId        String
+  source            ReceiptSource
   triggeredByUserId String?
-  status          String        @default("RUNNING") // RUNNING | COMPLETED | FAILED
-  startedAt       DateTime      @default(now())
-  finishedAt      DateTime?
-  errorMessage    String?
+  status            String        @default("RUNNING") // RUNNING | COMPLETED | FAILED
+  startedAt         DateTime      @default(now())
+  finishedAt        DateTime?
+  errorMessage      String?
 
-  business    Business      @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  triggeredBy User?         @relation("ImportBatchTriggeredBy", fields: [triggeredByUserId], references: [id])
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  triggeredBy User?        @relation("ImportBatchTriggeredBy", fields: [triggeredByUserId], references: [id])
   items       ImportItem[]
 
   @@index([businessId, startedAt])
 }
 
 model ImportItem {
-  id              String           @id @default(uuid())
-  importBatchId   String
-  businessId      String
-  source          ReceiptSource
-  driveFileId     String?
-  driveFileName   String?
+  id               String           @id @default(uuid())
+  importBatchId    String
+  businessId       String
+  source           ReceiptSource
+  driveFileId      String?
+  driveFileName    String?
   originalFilename String?
-  contentHash     String?
-  receiptId       String?
-  expenseId       String?
-  status          ImportItemStatus @default(PENDING)
-  reviewReason    ReviewReason?
-  failureReason   String?
-  retryCount      Int              @default(0)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  contentHash      String?
+  receiptId        String?
+  expenseId        String?
+  status           ImportItemStatus @default(PENDING)
+  reviewReason     ReviewReason?
+  failureReason    String?
+  retryCount       Int              @default(0)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   importBatch ImportBatch @relation(fields: [importBatchId], references: [id], onDelete: Cascade)
   receipt     Receipt?    @relation(fields: [receiptId], references: [id])
@@ -273,19 +297,19 @@ model ImportItem {
 // accounts. connectedByUserId is kept only as an audit trail of who set
 // it up; it has no bearing on which account's tokens get used.
 model DriveConnection {
-  id                String   @id @default(uuid())
-  businessId        String   @unique
-  connectedByUserId String?
+  id                 String   @id @default(uuid())
+  businessId         String   @unique
+  connectedByUserId  String?
   googleAccountEmail String
-  accessToken       String
-  refreshToken      String
-  tokenExpiry       DateTime
-  scope             String
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  accessToken        String
+  refreshToken       String
+  tokenExpiry        DateTime
+  scope              String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  business      Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  connectedBy   User?    @relation("DriveConnectionConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  business    Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  connectedBy User?    @relation("DriveConnectionConnectedBy", fields: [connectedByUserId], references: [id], onDelete: SetNull)
 }
 
 enum DriveFolderKind {
@@ -294,13 +318,13 @@ enum DriveFolderKind {
 }
 
 model DriveFolderMapping {
-  id                String          @id @default(uuid())
-  businessId        String
-  kind              DriveFolderKind
-  driveFolderId     String
-  driveFolderName   String
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  id              String          @id @default(uuid())
+  businessId      String
+  kind            DriveFolderKind
+  driveFolderId   String
+  driveFolderName String
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
 
@@ -321,23 +345,23 @@ enum BackupTrigger {
 }
 
 model BackupSnapshot {
-  id                 String        @id @default(uuid())
-  businessId         String
-  status             BackupStatus  @default(IN_PROGRESS)
-  trigger            BackupTrigger @default(MANUAL)
-  formatVersion      Int           @default(1)
-  driveFolderId      String?
-  driveFolderName    String?
+  id                  String        @id @default(uuid())
+  businessId          String
+  status              BackupStatus  @default(IN_PROGRESS)
+  trigger             BackupTrigger @default(MANUAL)
+  formatVersion       Int           @default(1)
+  driveFolderId       String?
+  driveFolderName     String?
   manifestDriveFileId String?
-  manifestChecksum   String?
-  errorMessage       String?
-  createdByUserId    String?
-  startedAt          DateTime      @default(now())
-  completedAt        DateTime?
+  manifestChecksum    String?
+  errorMessage        String?
+  createdByUserId     String?
+  startedAt           DateTime      @default(now())
+  completedAt         DateTime?
 
-  business   Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  createdBy  User?            @relation("BackupTriggeredBy", fields: [createdByUserId], references: [id])
-  files      BackupFile[]
+  business  Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdBy User?        @relation("BackupTriggeredBy", fields: [createdByUserId], references: [id])
+  files     BackupFile[]
 
   @@index([businessId, startedAt])
 }
@@ -375,15 +399,15 @@ enum RestoreStatus {
 }
 
 model RestoreJob {
-  id               String        @id @default(uuid())
-  status           RestoreStatus @default(PENDING)
+  id                String        @id @default(uuid())
+  status            RestoreStatus @default(PENDING)
   sourceDescription String?
-  targetBusinessId String?
-  createdByUserId  String
-  manifestJson     String?
-  errorMessage     String?
-  createdAt        DateTime      @default(now())
-  completedAt      DateTime?
+  targetBusinessId  String?
+  createdByUserId   String
+  manifestJson      String?
+  errorMessage      String?
+  createdAt         DateTime      @default(now())
+  completedAt       DateTime?
 
   createdBy User @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
 

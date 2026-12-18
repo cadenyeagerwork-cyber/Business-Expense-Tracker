@@ -19,6 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ busi
       categoryId: sp.get("categoryId") ?? undefined,
       status: (sp.get("status") as "POSTED" | "PENDING_REVIEW" | null) ?? undefined,
       reconciled: reconciledParam === null ? undefined : reconciledParam === "true",
+      reconciledSessionId: sp.get("reconciledSessionId") ?? undefined,
     });
 
     return NextResponse.json({ expenses });

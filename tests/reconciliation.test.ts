@@ -140,3 +140,167 @@ describe("Reconciling expenses against a bank statement", () => {
     expect(unreconciledBody.expenses.map((e: { merchant: string }) => e.merchant)).toEqual(["Out of range"]);
   });
 });
+
+describe("Reconciliation sessions", () => {
+  it("creates a session and attributes a checked-off expense to it", async () => {
+    const { user, business } = await createUserWithBusiness("reconsess1@example.com", "Business S");
+    mockSessionAs(user.id, "reconsess1@example.com");
+
+    const { POST: createSession } = await import(
+      "@/app/api/businesses/[businessId]/reconciliation-sessions/route"
+    );
+    const sessionRes = await createSession(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/reconciliation-sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountName: "Chase ...0745" }),
+      }),
+      { params: Promise.resolve({ businessId: business.id }) }
+    );
+    expect(sessionRes.status).toBe(201);
+    const session = (await sessionRes.json()).session;
+    expect(session.accountName).toBe("Chase ...0745");
+
+    const expense = await prisma.expense.create({
+      data: { businessId: business.id, merchant: "Mlily", amount: "75.00", currency: "USD", status: "POSTED" },
+    });
+
+    const { PATCH } = await import(
+      "@/app/api/businesses/[businessId]/expenses/[expenseId]/reconcile/route"
+    );
+    const reconcileRes = await PATCH(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/expenses/${expense.id}/reconcile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconciled: true, sessionId: session.id }),
+      }),
+      { params: Promise.resolve({ businessId: business.id, expenseId: expense.id }) }
+    );
+    expect(reconcileRes.status).toBe(200);
+    const reconciled = (await reconcileRes.json()).expense;
+    expect(reconciled.reconciledSessionId).toBe(session.id);
+
+    const { GET: listSessions } = await import(
+      "@/app/api/businesses/[businessId]/reconciliation-sessions/route"
+    );
+    const listRes = await listSessions(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/reconciliation-sessions`),
+      { params: Promise.resolve({ businessId: business.id }) }
+    );
+    const sessions = (await listRes.json()).sessions;
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0].reconciledCount).toBe(1);
+  });
+
+  it("unchecking an expense clears its session link, even though reconciled is now false", async () => {
+    const { user, business } = await createUserWithBusiness("reconsess2@example.com", "Business S2");
+    mockSessionAs(user.id, "reconsess2@example.com");
+
+    const session = await prisma.reconciliationSession.create({
+      data: { businessId: business.id, accountName: "Chase ...0745", createdByUserId: user.id },
+    });
+    const expense = await prisma.expense.create({
+      data: {
+        businessId: business.id,
+        merchant: "Mlily",
+        amount: "75.00",
+        currency: "USD",
+        status: "POSTED",
+        reconciled: true,
+        reconciledAt: new Date(),
+        reconciledSessionId: session.id,
+      },
+    });
+
+    const { PATCH } = await import(
+      "@/app/api/businesses/[businessId]/expenses/[expenseId]/reconcile/route"
+    );
+    await PATCH(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/expenses/${expense.id}/reconcile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconciled: false }),
+      }),
+      { params: Promise.resolve({ businessId: business.id, expenseId: expense.id }) }
+    );
+
+    const updated = await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(updated.reconciled).toBe(false);
+    expect(updated.reconciledSessionId).toBeNull();
+  });
+
+  it("rejects a sessionId that belongs to a different business, without reconciling the expense", async () => {
+    const { user, business: businessA } = await createUserWithBusiness("reconsess3a@example.com", "Business A");
+    const { business: businessB } = await createUserWithBusiness("reconsess3b@example.com", "Business B");
+    mockSessionAs(user.id, "reconsess3a@example.com");
+
+    const sessionOnB = await prisma.reconciliationSession.create({
+      data: { businessId: businessB.id, accountName: "Wrong business's session" },
+    });
+    const expense = await prisma.expense.create({
+      data: { businessId: businessA.id, merchant: "Mlily", amount: "75.00", currency: "USD", status: "POSTED" },
+    });
+
+    const { PATCH } = await import(
+      "@/app/api/businesses/[businessId]/expenses/[expenseId]/reconcile/route"
+    );
+    const res = await PATCH(
+      new NextRequest(`http://localhost/api/businesses/${businessA.id}/expenses/${expense.id}/reconcile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconciled: true, sessionId: sessionOnB.id }),
+      }),
+      { params: Promise.resolve({ businessId: businessA.id, expenseId: expense.id }) }
+    );
+    expect(res.status).toBe(400);
+
+    const untouched = await prisma.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(untouched.reconciled).toBe(false);
+  });
+
+  it("a fresh session's default expenses view only shows what's still unreconciled from a prior session", async () => {
+    const { user, business } = await createUserWithBusiness("reconsess4@example.com", "Business S4");
+    mockSessionAs(user.id, "reconsess4@example.com");
+
+    const { POST: createSession } = await import(
+      "@/app/api/businesses/[businessId]/reconciliation-sessions/route"
+    );
+    const firstSessionRes = await createSession(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/reconciliation-sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountName: "Chase ...0745" }),
+      }),
+      { params: Promise.resolve({ businessId: business.id }) }
+    );
+    const firstSession = (await firstSessionRes.json()).session;
+
+    const alreadyDone = await prisma.expense.create({
+      data: { businessId: business.id, merchant: "Already reconciled", amount: "10.00", currency: "USD", status: "POSTED" },
+    });
+    const stillPending = await prisma.expense.create({
+      data: { businessId: business.id, merchant: "Still pending", amount: "20.00", currency: "USD", status: "POSTED" },
+    });
+
+    const { PATCH } = await import(
+      "@/app/api/businesses/[businessId]/expenses/[expenseId]/reconcile/route"
+    );
+    await PATCH(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/expenses/${alreadyDone.id}/reconcile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reconciled: true, sessionId: firstSession.id }),
+      }),
+      { params: Promise.resolve({ businessId: business.id, expenseId: alreadyDone.id }) }
+    );
+
+    // A brand new session starts, and the page's default view (reconciled=false) is requested.
+    const { GET } = await import("@/app/api/businesses/[businessId]/expenses/route");
+    const res = await GET(
+      new NextRequest(`http://localhost/api/businesses/${business.id}/expenses?reconciled=false`),
+      { params: Promise.resolve({ businessId: business.id }) }
+    );
+    const body = await res.json();
+    expect(body.expenses.map((e: { id: string }) => e.id)).toEqual([stillPending.id]);
+  });
+});

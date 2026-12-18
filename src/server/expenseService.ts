@@ -138,18 +138,6 @@ export async function deleteExpense(businessId: string, expenseId: string) {
   await prisma.expense.delete({ where: { id: expenseId } });
 }
 
-/** Marks (or unmarks) an expense as reconciled against a bank statement.
- * Purely a checklist flag — never touches status/reviewReason, so it
- * can't interfere with the posted/pending-review rules above. */
-export async function setExpenseReconciled(businessId: string, expenseId: string, reconciled: boolean) {
-  const existing = await prisma.expense.findFirst({ where: { id: expenseId, businessId } });
-  if (!existing) throw new HttpError(404, "Expense not found");
-  return prisma.expense.update({
-    where: { id: expenseId },
-    data: { reconciled, reconciledAt: reconciled ? new Date() : null },
-  });
-}
-
 export async function recordMerchantCategoryConfirmation(
   businessId: string,
   merchant: string,
@@ -181,6 +169,7 @@ export interface ExpenseListFilters {
   categoryId?: string;
   status?: "POSTED" | "PENDING_REVIEW";
   reconciled?: boolean;
+  reconciledSessionId?: string;
 }
 
 export async function listExpenses(businessId: string, filters: ExpenseListFilters) {
@@ -188,6 +177,7 @@ export async function listExpenses(businessId: string, filters: ExpenseListFilte
   if (filters.status) where.status = filters.status;
   if (filters.categoryId) where.categoryId = filters.categoryId;
   if (filters.reconciled !== undefined) where.reconciled = filters.reconciled;
+  if (filters.reconciledSessionId) where.reconciledSessionId = filters.reconciledSessionId;
   if (filters.dateFrom || filters.dateTo) {
     where.transactionDate = {};
     if (filters.dateFrom) where.transactionDate.gte = new Date(filters.dateFrom);
